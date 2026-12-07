@@ -315,6 +315,37 @@ class ServerTest(unittest.TestCase):
     self.assertEqual(sorted((x['annotator'], x['answer']) for x in seg['rows']),
                      [('amina', 'no'), ('gabe', 'yes')])
 
+  def test_export_labels_csv(self):
+    import csv as csv_lib
+    self.open_and_migrate()
+    r = self.save(self.recs[1], 5.0, 10.0,
+                  target={'label': 'ant_stridulation_type_1', 'answer': 'yes',
+                          'calls': [{'start': 1.2, 'end': 2.9}]},
+                  others=[{'label': 'wind', 'note': 'gusty'}], exhaustive=True, note='rain later')
+    self.assertEqual(r.status_code, 200, r.text)
+    resp = self.client.get('/api/labels/export')
+    self.assertEqual(resp.status_code, 200)
+    self.assertIn('attachment; filename="db_labels_', resp.headers['content-disposition'])
+    rows = list(csv_lib.DictReader(io.StringIO(resp.text.lstrip('\ufeff'))))
+    self.assertEqual(len(rows), 4)   # 2 legacy notebook rows + the 2 new ones
+    call = [x for x in rows if x['label'] == 'ant_stridulation_type_1' and x['annotator'] == 'amina'][0]
+    self.assertEqual((call['call_start_s'], call['call_end_s']), ('6.2', '7.9'))  # recording time
+    self.assertEqual((call['segment_start_s'], call['segment_end_s']), ('5', '10'))
+    self.assertEqual((call['answer'], call['whole_segment'], call['labelled_everything']), ('yes', 'no', 'yes'))
+    self.assertEqual(call['filename'], 'siteA/r2.WAV')
+    self.assertEqual(call['deployment'], 'siteA')
+    self.assertEqual(call['segment_note'], 'rain later')
+    wind = [x for x in rows if x['label'] == 'wind'][0]
+    self.assertEqual((wind['common_name'], wind['category'], wind['note']), ('Wind', 'geophony', 'gusty'))
+    self.assertEqual((wind['call_start_s'], wind['whole_segment']), ('', 'yes'))
+    legacy_no = [x for x in rows if x['annotator'] == 'gabe' and x['answer'] == 'no'][0]
+    self.assertEqual(legacy_no['common_name'], 'Ant stridulation type 1')
+    # Same rows from the command line.
+    from hoplite_studio import cli
+    out = self.root / 'labels.csv'
+    self.assertEqual(cli.main(['export-labels', str(self.db_dir), '-o', str(out)]), 0)
+    self.assertEqual(out.read_bytes().decode('utf-8'), resp.text)  # identical, incl. \r\n
+
   def test_gui_is_served(self):
     r = self.client.get('/')
     self.assertEqual(r.status_code, 200)

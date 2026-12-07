@@ -76,6 +76,28 @@ def _serve(args: argparse.Namespace) -> int:
   return 0
 
 
+def _export_labels(args: argparse.Namespace) -> int:
+  import datetime as dt  # pylint: disable=g-import-not-at-top
+
+  from perch_hoplite.db import sqlite_usearch_impl as impl  # pylint: disable=g-import-not-at-top
+
+  from hoplite_studio import labels as labels_lib  # pylint: disable=g-import-not-at-top
+  from hoplite_studio import labels_export  # pylint: disable=g-import-not-at-top
+
+  db_dir = pathlib.Path(args.db_dir).expanduser()
+  if not (db_dir / 'hoplite.sqlite').exists():
+    print(f'No hoplite.sqlite found in {db_dir}', file=sys.stderr)
+    return 1
+  db = impl.SQLiteUSearchDB.create(str(db_dir), readonly=True)
+  list_path = db_dir / labels_lib.DB_LABELS_FILENAME
+  label_list = labels_lib.LabelList.from_csv(list_path) if list_path.exists() else labels_lib.LabelList.default()
+  rows = labels_export.label_rows(db, label_list)
+  out = pathlib.Path(args.output or f'{db_dir.name}_labels_{dt.date.today().isoformat()}.csv').expanduser()
+  out.write_text(labels_export.to_csv(rows), encoding='utf-8')
+  print(f'Wrote {len(rows)} labels to {out.resolve()}')
+  return 0
+
+
 def _update(args: argparse.Namespace) -> int:
   from hoplite_studio import updater  # pylint: disable=g-import-not-at-top
 
@@ -103,6 +125,11 @@ def main(argv: list[str] | None = None) -> int:
   s.add_argument('--port', type=int, default=8765)
   s.add_argument('--no-browser', action='store_true', help="Don't open a browser")
   s.set_defaults(func=_serve)
+
+  e = sub.add_parser('export-labels', help='Write all labels of a database to a CSV file.')
+  e.add_argument('db_dir', help='Folder containing hoplite.sqlite')
+  e.add_argument('-o', '--output', help='CSV file to write (default: <db>_labels_<date>.csv here)')
+  e.set_defaults(func=_export_labels)
 
   u = sub.add_parser('update', help='Get the latest Perch Hoplite Studio and matching packages.')
   u.add_argument('--no-pull', action='store_true',

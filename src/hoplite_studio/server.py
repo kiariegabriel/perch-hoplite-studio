@@ -23,6 +23,7 @@ from hoplite_studio import agile
 from hoplite_studio import audio
 from hoplite_studio import jobs as jobs_lib
 from hoplite_studio import labels as labels_lib
+from hoplite_studio import labels_export
 from hoplite_studio import queues
 from hoplite_studio import reviews
 from hoplite_studio import schema
@@ -364,6 +365,18 @@ def create_app(db_path: str | None = None,
     return studio.status()
 
   # -- labels --
+
+  @app.get('/api/labels/export')
+  def export_labels():
+    """All labels in the open database as a CSV download."""
+    import datetime as _dt  # pylint: disable=g-import-not-at-top
+    db = studio.require_db()
+    with studio.lock:
+      rows = labels_export.label_rows(db, studio.labels)
+    name = f'{studio.db_dir.name}_labels_{_dt.date.today().isoformat()}.csv'
+    return responses.Response(labels_export.to_csv(rows), media_type='text/csv; charset=utf-8',
+                              headers={'Content-Disposition': f'attachment; filename="{name}"',
+                                       'X-Rows': str(len(rows))})
 
   @app.get('/api/labels/search')
   def search_labels(q: str = '', limit: int = 12):
