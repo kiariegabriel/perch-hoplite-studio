@@ -10,7 +10,7 @@ On plain Ubuntu, skip step 1.
 |---|---|
 | Windows 10 (21H2+) or 11 with WSL2 | `wsl --install` done (Windows only) |
 | **Ubuntu 24.04** | the version Studio is developed and tested on |
-| **GitHub access** to the repository | a GitHub account invited to the (private) repository |
+| The code | public on GitHub: https://github.com/kiariegabriel/perch-hoplite-studio (no account needed) |
 | Internet | ~8 GB of packages with GPU support; the Perch v2 model (~0.4 GB) on first use |
 | NVIDIA GPU (optional) | only the **Windows** NVIDIA driver; never install a driver inside WSL |
 | ~15 GB free disk | packages + model + room for databases |
@@ -31,18 +31,18 @@ Linux username and password: remember the password (needed for `sudo`).
 
 ```bash
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y git curl ffmpeg gh
+sudo apt install -y git curl ffmpeg
 nvidia-smi        # GPU check; if "command not found" on WSL, update the Windows NVIDIA driver
 ```
 
-## 3. Install uv and log in to GitHub
+## 3. Install uv
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 source $HOME/.local/bin/env
-gh auth login     # GitHub.com → HTTPS → "Login with a web browser"; follow the code shown
-gh auth setup-git # lets git use that login
 ```
+
+(The repository is public, so no GitHub login is needed to install or update.)
 
 ## 4. Get the code
 
@@ -116,7 +116,7 @@ then undo them (`git status` shows them; `git restore <file>` undoes one).
 | Problem | Fix |
 |---|---|
 | `wsl --list --verbose` shows VERSION 1 | `wsl --set-version Ubuntu-24.04 2` |
-| `git clone` asks for a password / "not found" | run `gh auth login` and `gh auth setup-git`; ask to be invited to the repository |
+| `git clone` asks for a password / "not found" | check the address: https://github.com/kiariegabriel/perch-hoplite-studio.git |
 | `nvidia-smi: command not found` in WSL | update the Windows NVIDIA driver; do not install one in Ubuntu |
 | GPU list is `[]` after installing with `--extra gpu` | check `nvidia-smi`; then `wsl --shutdown` in PowerShell and reopen Ubuntu |
 | Browser cannot connect | Studio must be running in the Ubuntu window; try http://127.0.0.1:8765 |
