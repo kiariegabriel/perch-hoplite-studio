@@ -688,7 +688,8 @@ function updateSpecVisibility() {
 (() => {
   try {
     const p = JSON.parse(localStorage.getItem('hs.spec') || '{}');
-    $('show-spec').checked = !!p.on;
+    // Shown by default (like the grid and Perch); a saved choice wins.
+    $('show-spec').checked = p.on === undefined ? true : !!p.on;
     if (p.max !== undefined) $('spec-max').value = p.max;
   } catch (_) { /* ignore */ }
 })();
