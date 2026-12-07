@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use Perch Hoplite Studio in your work, please cite it as below."
+type: software
+title: "Perch Hoplite Studio"
+abstract: >-
+  A browser-based tool for embedding audio, agile modelling and labelling with
+  Perch Hoplite, designed for ecologists without a programming background:
+  search by example, label with call times and other species, train and review
+  classifiers, and run them over large acoustic datasets.
+authors:
+  - given-names: Gabriel
+    family-names: Kiarie
+    affiliation: Natural State
+version: 0.1.0
+date-released: "2026-12-07"
+license: Apache-2.0
+repository-code: "https://github.com/kiariegabriel/perch-hoplite-studio"
+keywords:
+  - bioacoustics
+  - passive acoustic monitoring
+  - agile modelling
+  - Perch
+  - embeddings
+  - active learning
+references:
+  - type: software
+    title: "Perch Hoplite"
+    authors:
+      - name: "Google Research"
+    repository-code: "https://github.com/google-research/perch-hoplite"
+    license: Apache-2.0

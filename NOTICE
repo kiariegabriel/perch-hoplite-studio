@@ -1,0 +1,9 @@
+Perch Hoplite Studio
+Copyright 2026 Natural State
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It builds on Perch Hoplite (https://github.com/google-research/perch-hoplite),
+Copyright Google LLC, also licensed under the Apache License, Version 2.0.
+Embedding models (e.g. Perch, BirdNET) are downloaded at run time and are
+covered by their own licenses.

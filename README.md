@@ -125,3 +125,12 @@ Back up first if it's your only copy.
 ```bash
 python -m pytest tests     # 110 tests; browser checks: tests/browser/README.md
 ```
+
+## License and citation
+
+Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Copyright 2026 Natural State. Built on
+[Perch Hoplite](https://github.com/google-research/perch-hoplite) (Apache 2.0).
+
+If you use Studio in your work, please cite it: GitHub's **"Cite this
+repository"** button uses [CITATION.cff](CITATION.cff).
