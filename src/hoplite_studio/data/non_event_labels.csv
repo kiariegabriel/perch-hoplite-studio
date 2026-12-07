@@ -1,0 +1,24 @@
+label,display_name,category,scientific_name,aliases
+background,Background only (nothing of interest),other,,nothing;empty;silence;quiet;no sound;noise
+wind,Wind,geophony,,breeze;gust;windy
+rain,Rain,geophony,,drizzle;raindrops;downpour;storm
+thunder,Thunder,geophony,,storm;lightning
+running_water,Running water,geophony,,stream;river;flowing;waterfall
+engine,Engine / vehicle,anthropophony,,car;truck;motorbike;motorcycle;boda;motor;vehicle;tractor;generator
+aircraft,Aircraft,anthropophony,,plane;airplane;aeroplane;helicopter;drone
+human_voice,Human voice,anthropophony,,people;talking;speech;shouting;singing;whistling
+footsteps_handling,Footsteps / handling,anthropophony,,walking;handling;knock;touch;recorder handling
+music_radio,Music / radio,anthropophony,,radio;music;phone;ringtone
+gunshot,Gunshot,anthropophony,,gun;shot;bang;firearm
+chainsaw_cutting,Chainsaw / tree cutting,anthropophony,,chainsaw;axe;chopping;logging;panga
+bell,Bell (livestock or church),anthropophony,,cowbell;church bell
+electronic_noise,Electronic / recorder noise,anthropophony,,hiss;hum;buzz;interference;clipping;static
+dog,Dog,biophony,Canis familiaris,barking;bark;dogs
+cattle,Cattle,biophony,Bos taurus,cow;cows;mooing;livestock
+goat_sheep,Goat / sheep,biophony,,goat;sheep;bleating;livestock
+chicken,Chicken,biophony,Gallus gallus domesticus,rooster;hen;cock;poultry;crowing
+insects,Insects (crickets / cicadas),biophony,,cricket;cicada;katydid;bush cricket;insect chorus;buzzing
+frog_unidentified,Frog (unidentified),biophony,,frog;toad;amphibian;croak
+bird_unidentified,Bird (unidentified),biophony,,bird;unknown bird;birdsong
+animal_unidentified,Animal (unidentified),biophony,,unknown;animal;mammal
+sound_unidentified,Unidentified sound,other,,unknown;other;mystery

@@ -1,0 +1,116 @@
+"""Command line: `hoplite-studio serve` (the GUI) and `hoplite-studio migrate`."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+
+from perch_hoplite.db import sqlite_usearch_impl
+
+from hoplite_studio import schema
+
+
+def _migrate(args: argparse.Namespace) -> int:
+  db_dir = pathlib.Path(args.db_dir)
+  if not (db_dir / 'hoplite.sqlite').exists():
+    print(f'No hoplite.sqlite found in {db_dir}', file=sys.stderr)
+    return 1
+  if not args.yes:
+    print(f'This will add Perch Hoplite Studio columns to:\n  {db_dir}\n'
+          'Make a backup copy first if this is your only copy.')
+    if input('Continue? [y/N] ').strip().lower() != 'y':
+      print('Cancelled.')
+      return 1
+  db = sqlite_usearch_impl.SQLiteUSearchDB.create(str(db_dir))
+  print(schema.migrate(db))
+  return 0
+
+
+def running_in_wsl(proc_version: str | None = None) -> bool:
+  """True inside Windows Subsystem for Linux (its kernel names Microsoft)."""
+  if proc_version is None:
+    try:
+      proc_version = pathlib.Path('/proc/version').read_text()
+    except OSError:
+      return False
+  return 'microsoft' in proc_version.lower()
+
+
+def open_browser(url: str, fallback, wsl: bool | None = None) -> None:
+  """Opens url in the user's browser. Inside WSL there is no Linux browser,
+  so ask Windows to open its default browser (WSL forwards localhost)."""
+  import subprocess  # pylint: disable=g-import-not-at-top
+
+  if running_in_wsl() if wsl is None else wsl:
+    for cmd in (['cmd.exe', '/c', 'start', '', url], ['explorer.exe', url]):
+      try:
+        # Run from a Windows folder so cmd.exe doesn't warn about Linux paths.
+        cwd = '/mnt/c' if pathlib.Path('/mnt/c').is_dir() else None
+        subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+      except OSError:
+        continue
+    print(f'Open {url} in your Windows browser.')
+    return
+  fallback(url)
+
+
+def _serve(args: argparse.Namespace) -> int:
+  import threading  # pylint: disable=g-import-not-at-top
+  import webbrowser  # pylint: disable=g-import-not-at-top
+
+  import uvicorn  # pylint: disable=g-import-not-at-top
+
+  from hoplite_studio import server  # pylint: disable=g-import-not-at-top
+
+  app = server.create_app(db_path=args.db, audio_root=args.audio_root)
+  url = f'http://{"localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host}:{args.port}'
+  print(f'Perch Hoplite Studio is running at {url}  (press Ctrl+C to stop)')
+  if args.host == '0.0.0.0':
+    print('WARNING: listening on all network interfaces with no login. '
+          'Only do this on a trusted network; on Azure prefer an SSH tunnel.')
+  if not args.no_browser:
+    threading.Timer(1.5, lambda: open_browser(url, webbrowser.open)).start()
+  uvicorn.run(app, host=args.host, port=args.port, log_level='warning')
+  return 0
+
+
+def _update(args: argparse.Namespace) -> int:
+  from hoplite_studio import updater  # pylint: disable=g-import-not-at-top
+
+  try:
+    print(updater.run_update(pull=not args.no_pull))
+    return 0
+  except updater.UpdateError as e:
+    print(f'Update failed: {e}', file=sys.stderr)
+    return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+  parser = argparse.ArgumentParser(prog='hoplite-studio')
+  sub = parser.add_subparsers(dest='command', required=True)
+  m = sub.add_parser('migrate', help='Prepare a Hoplite DB for Perch Hoplite Studio.')
+  m.add_argument('db_dir', help='Folder containing hoplite.sqlite')
+  m.add_argument('-y', '--yes', action='store_true', help='Do not ask to confirm.')
+  m.set_defaults(func=_migrate)
+
+  s = sub.add_parser('serve', help='Start the Perch Hoplite Studio GUI in your browser.')
+  s.add_argument('--db', help='Database folder to open at start (optional)')
+  s.add_argument('--audio-root', help='Folder where the audio now lives, if moved')
+  s.add_argument('--host', default='127.0.0.1',
+                 help='127.0.0.1 = this computer only (default, safest)')
+  s.add_argument('--port', type=int, default=8765)
+  s.add_argument('--no-browser', action='store_true', help="Don't open a browser")
+  s.set_defaults(func=_serve)
+
+  u = sub.add_parser('update', help='Get the latest Perch Hoplite Studio and matching packages.')
+  u.add_argument('--no-pull', action='store_true',
+                 help='Only make the installed packages match uv.lock')
+  u.set_defaults(func=_update)
+  args = parser.parse_args(argv)
+  return args.func(args)
+
+
+if __name__ == '__main__':
+  sys.exit(main())

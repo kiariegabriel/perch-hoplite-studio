@@ -1,0 +1,466 @@
+"""Perch Hoplite Studio web server: a JSON API plus the static browser GUI.
+
+Run with `hoplite-studio serve`. One process serves one database at a time;
+all DB access goes through a lock, so a small team can label concurrently.
+"""
+
+from __future__ import annotations
+
+import importlib.resources
+import pathlib
+import re
+import threading
+from typing import Any, Literal
+
+import fastapi
+from fastapi import responses, staticfiles
+import pydantic
+from perch_hoplite.db import datatypes
+from perch_hoplite.db import sqlite_usearch_impl
+
+from hoplite_studio import __version__
+from hoplite_studio import agile
+from hoplite_studio import audio
+from hoplite_studio import jobs as jobs_lib
+from hoplite_studio import labels as labels_lib
+from hoplite_studio import queues
+from hoplite_studio import reviews
+from hoplite_studio import schema
+from hoplite_studio import server_agile
+from hoplite_studio import server_embed
+
+LabelType = datatypes.LabelType
+MAX_CONTEXT_S = 2.0
+_ANSWER_FROM_TYPE = {LabelType.POSITIVE: 'yes', LabelType.NEGATIVE: 'no',
+                     LabelType.UNCERTAIN: 'unsure'}
+
+
+class UserError(Exception):
+  """Something the user can fix; message is shown as-is in the GUI."""
+
+  def __init__(self, message: str, status: int = 400):
+    super().__init__(message)
+    self.status = status
+
+
+def _window_length(db: Any) -> float:
+  """Segment length in seconds: measured from a stored window (reliable for
+  every model), else the model config, else 5 s."""
+  ids = db.match_window_ids(limit=1)
+  if len(ids):
+    w = db.get_window(int(ids[0]))
+    if w.offsets[1] > w.offsets[0]:
+      return float(w.offsets[1] - w.offsets[0])
+  try:
+    return float(db.get_metadata('model_config').model_config.window_size_s)
+  except (KeyError, AttributeError):
+    return 5.0
+
+
+class Studio:
+  """Server-side state: the open database, its label list, settings."""
+
+  def __init__(self, audio_root: str | None = None):
+    self.lock = threading.RLock()
+    self.db: Any = None
+    self.db_dir: pathlib.Path | None = None
+    self.labels = labels_lib.LabelList()
+    self.labels_added: list[str] = []
+    self.audio_root = audio_root
+    self.window_s = 5.0
+    self.model = agile.ModelHolder()  # embedding model, loaded on first use
+    self.jobs = jobs_lib.Jobs()
+    self.queries = agile.QueryClips()  # example clips (by path; uploads are temporary)
+    # Cached so per-request checks never touch the DB: Hoplite's DB object
+    # shares ONE sqlite cursor, so every DB access must hold self.lock.
+    self.ready = False
+    self.open_guards: list = []  # callables(path) that may refuse to open a DB
+
+  # -- database ---------------------------------------------------------------
+
+  def open(self, path: str, check_guards: bool = True) -> None:
+    db_dir = pathlib.Path(path.strip()).expanduser()
+    if db_dir.name == 'hoplite.sqlite':
+      db_dir = db_dir.parent
+    if not (db_dir / 'hoplite.sqlite').is_file():
+      # Never let Hoplite create an empty DB because of a typo.
+      raise UserError(f'No Hoplite database (hoplite.sqlite) found in:\n{db_dir}')
+    if check_guards:
+      for guard in self.open_guards:
+        guard(str(db_dir))
+    with self.lock:
+      self.close()
+      self.db = sqlite_usearch_impl.SQLiteUSearchDB.create(str(db_dir))
+      self.db_dir = db_dir
+      self.model = agile.ModelHolder()  # a new DB may use a different model
+      self.window_s = _window_length(self.db)
+      self.ready = schema.is_studio_db(self.db)
+      if self.ready:
+        self._load_labels()
+
+  def close(self) -> None:
+    """Closes the open DB (caller holds self.lock)."""
+    if self.db is not None:
+      try:
+        self.db.db.close()
+      except Exception:  # pylint: disable=broad-except
+        pass
+    self.db, self.db_dir, self.ready = None, None, False
+    self.labels = labels_lib.LabelList()
+
+  def _load_labels(self) -> None:
+    self.labels, self.labels_added = labels_lib.LabelList.for_database(
+        self.db_dir, self.db.get_all_labels())
+    self._labels_mtime = self._labels_file_mtime()
+
+  def _labels_file_mtime(self) -> float | None:
+    try:
+      return (self.db_dir / labels_lib.DB_LABELS_FILENAME).stat().st_mtime
+    except (OSError, TypeError):
+      return None
+
+  def refresh_labels(self) -> None:
+    """Re-reads studio_labels.csv if it changed on disk (e.g. edited in
+    Excel), so new species appear without reopening the database. A broken
+    edit keeps the previous list and reports the problem."""
+    mtime = self._labels_file_mtime()
+    if mtime is None or mtime == getattr(self, '_labels_mtime', None):
+      return
+    self._labels_mtime = mtime
+    try:
+      self.labels = labels_lib.LabelList.from_csv(self.db_dir / labels_lib.DB_LABELS_FILENAME)
+      self.labels_error = None
+    except labels_lib.LabelListError as e:
+      self.labels_error = f'The species list file has a problem, so the previous list is still used: {e}'
+
+  def migrate(self) -> schema.MigrationReport:
+    db = self.require_db(studio=False)
+    with self.lock:
+      report = schema.migrate(db)
+      self.ready = True
+      self._load_labels()
+    return report
+
+  def require_db(self, studio: bool = True) -> Any:
+    if self.db is None:
+      raise UserError('Open a database first.', 409)
+    if studio and not self.ready:
+      raise UserError('This database needs to be prepared for Perch Hoplite Studio '
+                      'first (Setup → Prepare database).', 409)
+    if studio:
+      self.refresh_labels()   # cheap: one file-time check
+    return self.db
+
+  def status(self) -> dict[str, Any]:
+    if self.db is None:
+      return {'db_path': None, 'version': __version__}
+    if self.ready:
+      self.refresh_labels()
+    with self.lock:
+      ready = self.ready
+      counts = self.db.count_each_label() if ready else {}
+      pos = self.db.count_each_label(LabelType.POSITIVE) if ready else {}
+      db_labels = [
+          {'label': l, 'display_name': self.display(l), 'total': n,
+           'positive': pos.get(l, 0)}
+          for l, n in sorted(counts.items(), key=lambda kv: self.display(kv[0]))]
+      return {
+          'version': __version__,
+          'db_path': str(self.db_dir),
+          'studio_ready': ready,
+          'window_s': self.window_s,
+          'n_recordings': len(self.db.get_all_recordings()),
+          'n_windows': self.db.count_embeddings(),
+          'deployments': sorted(d.name for d in self.db.get_all_deployments()),
+          'db_labels': db_labels,
+          'label_list_size': len(self.labels),
+          'label_list_path': (str(self.db_dir / labels_lib.DB_LABELS_FILENAME)
+                              if ready else None),
+          'labels_added': self.labels_added,
+          'labels_error': getattr(self, 'labels_error', None),
+          'audio_root': self.audio_root,
+          'audio_base_paths': audio.audio_base_paths(self.db),
+          'model_loaded': self.model.description or None,
+      }
+
+  def display(self, label: str) -> str:
+    e = self.labels.get(label)
+    return e.display_name if e else labels_lib.display_from_label_id(label)
+
+  # -- audio -----------------------------------------------------------------
+
+  def clip(self, recording_id: int, start_s: float, end_s: float,
+           context_s: float) -> audio.Clip:
+    db = self.require_db(studio=False)
+    context_s = min(max(context_s, 0.0), MAX_CONTEXT_S)
+    with self.lock:
+      rec = db.get_recording(recording_id)
+      bases = audio.audio_base_paths(db)
+    path = audio.resolve_recording_path(rec.filename, bases, self.audio_root)
+    return audio.load_clip(path, start_s - context_s, end_s + context_s)
+
+
+# -- request bodies -------------------------------------------------------------
+
+
+class OpenIn(pydantic.BaseModel):
+  path: str
+
+
+class SettingsIn(pydantic.BaseModel):
+  audio_root: str | None = None
+
+
+class QueueIn(pydantic.BaseModel):
+  source: Literal['existing_labels', 'random']
+  label: str | None = None
+  include_negatives: bool = False
+  only_without_times: bool = False
+  n: int = 50
+  seed: int | None = None
+  deployment: str | None = None
+
+
+class TimesIn(pydantic.BaseModel):
+  start: float | None = None
+  end: float | None = None
+
+
+class TargetIn(pydantic.BaseModel):
+  label: str
+  answer: Literal['yes', 'no', 'unsure'] | None = None
+  calls: list[TimesIn] = []
+
+
+class OtherIn(pydantic.BaseModel):
+  label: str = ''
+  start: float | None = None
+  end: float | None = None
+  note: str | None = None
+
+
+class ReviewIn(pydantic.BaseModel):
+  recording_id: int
+  start_s: float
+  end_s: float
+  annotator: str
+  target: TargetIn | None = None
+  others: list[OtherIn] = []
+  exhaustive: bool = False
+  note: str | None = None
+  context_s: float = 0.0
+
+
+def wav_response(request: fastapi.Request | None, data: bytes,
+                 headers: dict[str, str] | None = None) -> responses.Response:
+  """WAV bytes with HTTP Range support, so browsers can seek in <audio>
+  (without it, Chrome jumps back to 0 when you drag the playback position)."""
+  headers = {'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', **(headers or {})}
+  rng = request.headers.get('range') if request is not None else None
+  m = re.fullmatch(r'bytes=(\d*)-(\d*)', (rng or '').strip())
+  if not m or (not m.group(1) and not m.group(2)):
+    return responses.Response(data, media_type='audio/wav', headers=headers)
+  size = len(data)
+  if m.group(1):
+    start = int(m.group(1))
+    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+  else:  # suffix range: last N bytes
+    start, end = max(0, size - int(m.group(2))), size - 1
+  if start >= size or start > end:
+    return responses.Response(status_code=416, headers={'Content-Range': f'bytes */{size}'})
+  headers['Content-Range'] = f'bytes {start}-{end}/{size}'
+  return responses.Response(data[start:end + 1], status_code=206, media_type='audio/wav',
+                            headers=headers)
+
+
+def spectrogram_response(clip: audio.Clip, max_freq_hz: float | None,
+                         width_px: int, height_px: int) -> responses.Response:
+  """PNG spectrogram (Perch style) + frequency-axis info in headers."""
+  import json  # pylint: disable=g-import-not-at-top
+  png, info = audio.spectrogram_png(
+      clip.samples, clip.sample_rate, max_freq_hz=max_freq_hz,
+      width_px=max(100, min(width_px, 2400)), height_px=max(40, min(height_px, 800)))
+  return responses.Response(png, media_type='image/png', headers={
+      'X-Max-Freq-Hz': str(info['top_hz']),
+      'X-Freq-Ticks': json.dumps(info['ticks']),
+      'X-Clip-Start': f'{clip.start_s:.4f}', 'X-Clip-End': f'{clip.end_s:.4f}',
+      'Cache-Control': 'no-store'})
+
+
+def review_entries(body: ReviewIn, studio: Studio) -> list[reviews.SoundEntry]:
+  """Turns the GUI form into storage rows (validation happens in reviews)."""
+  entries = []
+  t = body.target
+  if t is not None:
+    if t.answer is None:
+      raise reviews.ReviewError(
+          f'Is "{studio.display(t.label)}" present? Choose Yes, No or Unsure.')
+    if t.answer == 'no':
+      entries.append(reviews.SoundEntry(t.label, LabelType.NEGATIVE))
+    else:
+      lt = LabelType.POSITIVE if t.answer == 'yes' else LabelType.UNCERTAIN
+      calls = [c for c in t.calls if c.start is not None or c.end is not None]
+      if calls:
+        entries += [reviews.SoundEntry(t.label, lt, c.start, c.end) for c in calls]
+      else:
+        entries.append(reviews.SoundEntry(t.label, lt))
+  for o in body.others:
+    if not o.label and o.start is None and o.end is None and not o.note:
+      continue  # an untouched empty row
+    entries.append(reviews.SoundEntry(o.label, LabelType.POSITIVE, o.start,
+                                      o.end, o.note))
+  if not entries:
+    raise reviews.ReviewError(
+        'Nothing to save. Add at least one sound, or choose '
+        '"Background only (nothing of interest)".')
+  return entries
+
+
+# -- app ------------------------------------------------------------------------
+
+
+def create_app(db_path: str | None = None,
+               audio_root: str | None = None) -> fastapi.FastAPI:
+  app = fastapi.FastAPI(title='Perch Hoplite Studio', version=__version__)
+  studio = Studio(audio_root=audio_root)
+  app.state.studio = studio
+  if db_path:
+    studio.open(db_path)
+
+  @app.exception_handler(UserError)
+  async def _user_error(_, exc: UserError):
+    return responses.JSONResponse({'detail': str(exc)}, status_code=exc.status)
+
+  @app.exception_handler(reviews.ReviewError)
+  async def _review_error(_, exc: reviews.ReviewError):
+    return responses.JSONResponse({'detail': str(exc)}, status_code=422)
+
+  @app.exception_handler(audio.AudioNotFoundError)
+  async def _audio_missing(_, exc: audio.AudioNotFoundError):
+    return responses.JSONResponse({'detail': str(exc)}, status_code=404)
+
+  # -- database & settings --
+
+  @app.get('/api/status')
+  def get_status():
+    return studio.status()
+
+  @app.post('/api/open')
+  def open_db(body: OpenIn):
+    studio.open(body.path)
+    return studio.status()
+
+  @app.post('/api/migrate')
+  def migrate():
+    report = studio.migrate()
+    return {'report': str(report), **studio.status()}
+
+  @app.post('/api/settings')
+  def settings(body: SettingsIn):
+    root = (body.audio_root or '').strip() or None
+    if root and not pathlib.Path(root).expanduser().is_dir():
+      raise UserError(f'Folder not found: {root}')
+    studio.audio_root = str(pathlib.Path(root).expanduser()) if root else None
+    return studio.status()
+
+  # -- labels --
+
+  @app.get('/api/labels/search')
+  def search_labels(q: str = '', limit: int = 12):
+    studio.require_db()
+    return [e.to_json() for e in studio.labels.search(q, limit=min(limit, 50))]
+
+  # -- queues --
+
+  @app.post('/api/queue')
+  def make_queue(body: QueueIn):
+    db = studio.require_db()
+    with studio.lock:
+      if body.source == 'existing_labels':
+        if not body.label:
+          raise UserError('Choose which label to review.')
+        types = [LabelType.POSITIVE]
+        if body.include_negatives:
+          types += [LabelType.NEGATIVE, LabelType.UNCERTAIN]
+        segs = queues.existing_label_segments(
+            db, body.label, types, body.only_without_times)
+      else:
+        segs = queues.random_segments(db, body.n, body.seed,
+                                      body.deployment or None)
+      return {'segments': queues.describe(db, segs)}
+
+  # -- one segment --
+
+  @app.get('/api/segment')
+  def get_segment(recording_id: int, start_s: float, end_s: float):
+    db = studio.require_db()
+    with studio.lock:
+      rows = reviews.load_segment_rows(db, recording_id, [start_s, end_s])
+      info = queues.describe(db, [queues.Segment(recording_id, start_s, end_s)])[0]
+    out = []
+    for r in rows:
+      precise = getattr(r, 'extent', None) == schema.EXTENT_CALL
+      out.append({
+          'annotator': r.provenance, 'label': r.label,
+          'display_name': studio.display(r.label),
+          'answer': _ANSWER_FROM_TYPE[LabelType(r.label_type)],
+          'start': round(r.offsets[0] - start_s, 3) if precise else None,
+          'end': round(r.offsets[1] - start_s, 3) if precise else None,
+          'note': getattr(r, 'note', None),
+          'exhaustive': bool(getattr(r, 'exhaustive', 0)),
+          'segment_note': getattr(r, 'segment_note', None),
+          'annotated_at': getattr(r, 'annotated_at', None),
+      })
+    return {**info, 'rows': out}
+
+  @app.get('/api/audio')
+  def get_audio(request: fastapi.Request, recording_id: int, start_s: float, end_s: float,
+                context_s: float = 0.0, boost: bool = False):
+    clip = studio.clip(recording_id, start_s, end_s, context_s)
+    samples = audio.boost(clip.samples) if boost else clip.samples
+    return wav_response(request, audio.to_wav_bytes(samples, clip.sample_rate), {
+        # Clip edges relative to the segment start (negative = before it).
+        'X-Clip-Start': f'{clip.start_s - start_s:.4f}',
+        'X-Clip-End': f'{clip.end_s - start_s:.4f}',
+        'X-Sample-Rate': str(clip.sample_rate),
+    })
+
+  @app.get('/api/spectrogram')
+  def get_spectrogram(recording_id: int, start_s: float, end_s: float,
+                      context_s: float = 0.0, max_freq_hz: float | None = None,
+                      width_px: int = 1000, height_px: int = 340):
+    clip = studio.clip(recording_id, start_s, end_s, context_s)
+    return spectrogram_response(clip, max_freq_hz, width_px, height_px)
+
+  @app.post('/api/review')
+  def save_review(body: ReviewIn):
+    db = studio.require_db()
+    review = reviews.SegmentReview(
+        recording_id=body.recording_id,
+        segment_offsets=(body.start_s, body.end_s),
+        annotator=body.annotator,
+        entries=review_entries(body, studio),
+        exhaustive=body.exhaustive,
+        note=body.note,
+        context_s=min(max(body.context_s, 0.0), MAX_CONTEXT_S),
+    )
+    with studio.lock:
+      seg_id = reviews.save_segment_review(db, review,
+                                           allowed_labels=studio.labels.labels,
+                                           display=studio.display)
+    return {'segment_id': seg_id, 'rows_saved': len(review.entries)}
+
+  server_agile.register(app, studio, UserError)
+  server_embed.register(app, studio, UserError)
+
+  # -- GUI --
+
+  static_dir = importlib.resources.files('hoplite_studio') / 'static'
+  app.mount('/static', staticfiles.StaticFiles(directory=str(static_dir)),
+            name='static')
+
+  @app.get('/')
+  def index():
+    return responses.FileResponse(str(static_dir / 'index.html'))
+
+  return app

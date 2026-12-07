@@ -1,0 +1,137 @@
+"""End-to-end tests of the Embed-audio API (placeholder model)."""
+
+import pathlib
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from hoplite_studio import embedding
+from hoplite_studio import server
+
+import test_embedding as te  # reuse audio maker + placeholder model
+
+
+class EmbedApiTest(unittest.TestCase):
+
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.root = pathlib.Path(self.tmp.name)
+    self.audio = self.root / 'audio'
+    te.make_audio(self.audio)
+    for p in [mock.patch.object(embedding, 'load_preset', te.placeholder_preset),
+              mock.patch.object(embedding, 'preset_identity', te.identity),
+              mock.patch.object(embedding, 'MODEL_KEYS', embedding.MODEL_KEYS | {'placeholder'})]:
+      p.start()
+      self.addCleanup(p.stop)
+    self.app = server.create_app()
+    self.c = TestClient(self.app)
+
+  def tearDown(self):
+    self.tmp.cleanup()
+
+  def wait(self, job_id, timeout=60):
+    t = time.time()
+    while time.time() - t < timeout:
+      job = self.c.get(f'/api/jobs/{job_id}').json()
+      if job['status'] != 'running':
+        return job
+      time.sleep(0.1)
+    self.fail('job did not finish')
+
+  def start(self, db, **kw):
+    scan = self.c.post('/api/embed/scan', json={'base_path': str(self.audio)}).json()
+    body = {'base_path': str(self.audio), 'file_glob': scan['file_glob'], 'dataset_name': 'soil',
+            'model_key': 'placeholder', 'db_path': str(db), 'n_chunks': scan['n_chunks'],
+            'datetime_format': scan['datetime_format'], **kw}
+    return self.c.post('/api/embed/start', json=body)
+
+  def test_models_and_gpu_info(self):
+    r = self.c.get('/api/embed/models').json()
+    self.assertEqual(r['models'][0]['key'], 'perch_v2')
+    self.assertIn('has_gpu', r)
+
+  def test_folder_browser(self):
+    r = self.c.get(f'/api/fs/list?path={self.audio}').json()
+    self.assertEqual([d['name'] for d in r['dirs']], ['site_a', 'site_b'])
+    r = self.c.get(f'/api/fs/list?path={self.audio / "site_b"}').json()
+    self.assertEqual(r['n_audio_files'], 1 + 0 + 1)  # 2 .wav (one corrupt), notes.txt ignored
+    self.assertEqual(self.c.get('/api/fs/list?path=/no/such/dir').status_code, 404)
+
+  def test_scan_and_check_errors_are_readable(self):
+    r = self.c.post('/api/embed/scan', json={'base_path': str(self.root / 'missing')})
+    self.assertEqual(r.status_code, 400)
+    self.assertIn('Folder not found', r.json()['detail'])
+    r = self.c.post('/api/embed/check', json={'db_path': '', 'model_key': 'perch_v2',
+                                              'dataset_name': 'x'})
+    self.assertIn('Choose a folder', r.json()['detail'])
+
+  def test_embed_then_label(self):
+    db = self.root / 'new_db'
+    job = self.start(db).json()
+    job = self.wait(job['id'])
+    self.assertEqual(job['status'], 'done', job)
+    self.assertEqual(job['result']['windows_in_db'], 160)
+    self.assertEqual(job['result']['files_without_embeddings'], ['site_b/20240808_110000.wav'])
+    # The new DB opens and can be prepared for labelling.
+    self.assertEqual(self.c.post('/api/open', json={'path': str(db)}).status_code, 200)
+    s = self.c.post('/api/migrate').json()
+    self.assertTrue(s['studio_ready'])
+    self.assertEqual(s['n_windows'], 160)
+    self.assertEqual(s['deployments'], ['site_a', 'site_b'])
+    self.assertEqual(s['window_s'], 1.0)  # placeholder model's window
+
+  def test_embedding_into_open_db_closes_and_reopens_it(self):
+    db = self.root / 'db'
+    self.wait(self.start(db).json()['id'])
+    self.c.post('/api/open', json={'path': str(db)})
+    self.c.post('/api/migrate')
+    (self.audio / 'site_c').mkdir()
+    import shutil
+    shutil.copy(self.audio / 'site_a' / '20240808_095018.wav',
+                self.audio / 'site_c' / '20240809_095018.wav')
+    job = self.wait(self.start(db).json()['id'])
+    self.assertEqual(job['status'], 'done', job)
+    self.assertEqual(job['result']['chunks_skipped'], 4)    # old audio not redone
+    self.assertEqual(job['result']['chunks_embedded'], 3)   # the new 130 s file
+    s = self.c.get('/api/status').json()
+    self.assertTrue(s['studio_ready'])                      # reopened afterwards
+    self.assertEqual(s['n_windows'], 290)
+
+  def test_only_one_job_and_no_opening_while_embedding(self):
+    db = self.root / 'busy_db'
+    gate = {'go': False}
+    real_run = embedding.run_embedding
+
+    def slow_run(*a, **k):
+      while not gate['go']:
+        time.sleep(0.02)
+      return real_run(*a, **k)
+
+    with mock.patch.object(embedding, 'run_embedding', slow_run):
+      job = self.start(db).json()
+      r = self.start(self.root / 'other_db')
+      self.assertIn('already running', r.json()['detail'])
+      (db / 'hoplite.sqlite').parent.mkdir(parents=True, exist_ok=True)
+      (db / 'hoplite.sqlite').touch()
+      r = self.c.post('/api/open', json={'path': str(db)})
+      self.assertEqual(r.status_code, 409)
+      self.assertIn('being embedded', r.json()['detail'])
+      (db / 'hoplite.sqlite').unlink()  # only there to exercise the guard
+      gate['go'] = True
+      self.wait(job['id'])
+
+  def test_stop(self):
+    db = self.root / 'stop_db'
+    job = self.start(db).json()
+    self.c.post(f"/api/jobs/{job['id']}/cancel")
+    job = self.wait(job['id'])
+    self.assertEqual(job['status'], 'done')
+    self.assertTrue(job['result']['stopped'])
+    self.assertIn('continue where it stopped', job['message'])
+
+
+if __name__ == '__main__':
+  unittest.main()

@@ -1,0 +1,127 @@
+# Perch Hoplite Studio
+
+A GUI and richer annotation layer for [Perch Hoplite](https://github.com/google-research/perch-hoplite)
+agile modelling, aimed at annotators without a programming background.
+
+Status: **all four steps done**. Tabs, in workflow order: **1 · Embed audio → 2 · Agile modelling → 3 · Review**.
+
+## Annotation model
+
+Everything lives in Hoplite's own `annotations` table (one row per sound per
+reviewed segment), so stock Hoplite notebooks keep working. Studio adds columns:
+
+| column | meaning |
+|---|---|
+| `extent` | `call` = annotator typed start/end; `segment` = row covers the whole segment |
+| `segment_offsets` | the reviewed segment, `[start, end]` in recording seconds |
+| `segment_id` | links all rows saved from one review |
+| `exhaustive` | 1 = "I've labelled everything I can hear in this segment" |
+| `note`, `annotated_at` | free text; save time |
+
+`offsets` are always stored in **recording time**; the GUI shows times
+relative to the segment (0–5 s). Annotator = Hoplite's `provenance`.
+
+## Install
+
+Full step-by-step guide (Ubuntu, or Windows via WSL2): **[docs/INSTALL_WSL.md](docs/INSTALL_WSL.md)**.
+
+In short (Ubuntu 24.04, Python 3.12 via [uv](https://docs.astral.sh/uv/)):
+
+```bash
+git clone https://github.com/kiariegabriel/perch-hoplite-studio.git
+cd perch-hoplite-studio
+uv sync --locked --extra gpu --extra test   # or --extra cpu without an NVIDIA GPU
+.venv/bin/hoplite-studio serve              # opens http://localhost:8765
+.venv/bin/hoplite-studio update             # later: get the latest version
+```
+
+`uv.lock` fixes the exact version of every package (and Perch Hoplite is pinned
+to a tested commit in `pyproject.toml`), so every computer runs the same set.
+To upgrade Hoplite or other packages: change `pyproject.toml`, run `uv lock`,
+run the tests, then commit and push.
+
+## Start the GUI
+
+```bash
+hoplite-studio serve --db /path/to/db_folder        # opens http://localhost:8765
+hoplite-studio serve --audio-root /new/audio/place  # if the audio has moved
+```
+
+The server listens on this computer only. On an Azure VM, connect with an SSH
+tunnel: `ssh -L 8765:localhost:8765 <vm>` then open http://localhost:8765.
+
+## Review tab
+
+Go back over segments chosen without a search: add exact call times or other
+species to earlier labels, check other people's labels, or survey random
+segments ("I've labelled everything"; honest "no" examples).
+
+## Agile modelling tab
+
+1. **Search** with an uploaded example clip (embedded with the DB's model,
+   e.g. Perch v2), the average of segments already labelled "yes", or any
+   segment via **🔍 Find similar** while labelling.
+2. **Label the results** in the same tab: *List* view (full form: call
+   times, other species, "labelled everything") or *Grid* view (quick
+   Yes/No/Unsure that keeps any details already entered).
+3. **Train** a linear classifier (Hoplite's trainer) on everyone's answers,
+   then review its highest-scoring or borderline segments, or run it on all
+   audio to a CSV (`studio_inference/`). Classifiers are saved in
+   `studio_classifiers/` in Hoplite's format (`.pt`) plus a `.json` report.
+
+How answers become training labels (differs from the Hoplite notebook):
+
+* A call with exact times counts for a window only if at least 0.5 s of it
+  (or half the call, if shorter) is inside. Notebook labels apply only to
+  their own window; Hoplite's `Window.intersects` also counts neighbours
+  that merely touch.
+* "I've labelled everything" makes every unlisted label a "no" for that segment.
+* Evaluation holds out whole recordings, scores each label only where it
+  has an answer, and weak negatives come only from unlabelled windows
+  (Hoplite's trainer also draws them from the evaluation windows).
+
+## Embed audio tab
+
+Choose the folder with the recordings (**Browse…**), press **Check files**
+(finds the file pattern, counts files/hours, detects dates in file names),
+pick a model, choose where to save the database, and **Start embedding**.
+
+* **Deployments = first-level subfolders** of the chosen folder, so choose
+  the folder whose subfolders are your sites/recorders.
+* **Stop** keeps everything done so far; start again with the same settings
+  to continue (finished chunks are skipped, not re-embedded).
+* To add more audio later, choose the same database folder and model.
+* Models offered: Perch v2 (default), BirdNET 2.4, Perch v1, SurfPerch,
+  multispecies whale. Without a GPU, embedding runs at roughly real time.
+
+Differences from Hoplite's notebook embedding: model calls run one at a time
+on the GPU (benchmark on an 8 GB RTX 4060, 6.1 h of audio: ~100 s and ~2.4 GB
+one-at-a-time vs ~170 s and ~5.5 GB with Hoplite's 8 parallel calls; parallel
+calls can also run out of memory when another process shares the GPU); no per-thread
+copies of the database; files that produce no embeddings are listed;
+TensorFlow only takes the GPU memory it needs (`TF_FORCE_GPU_ALLOW_GROWTH`).
+
+## Species / sound list
+
+Each database has its own `studio_labels.csv` next to `hoplite.sqlite`
+(columns: `label, display_name, category, scientific_name, aliases`). It is
+created on first open from the sample species list plus the non-event labels
+(`src/hoplite_studio/data/`), plus any labels already used in that DB. Edit it
+in Excel; restart/reopen to pick up changes. Annotators search by common name
+and can only choose entries from the list. Species ids come from the
+scientific name (`Accipiter tachiro` -> `accipiter_tachiro`).
+
+## Prepare a database
+
+```bash
+hoplite-studio migrate /path/to/db_folder     # folder containing hoplite.sqlite
+```
+
+Safe to run twice. Existing labels become `extent='segment'`, `exhaustive=0`.
+Back up first if it's your only copy.
+
+## Development
+
+```bash
+python -m pytest tests     # 110 tests; browser checks: tests/browser/README.md
+```

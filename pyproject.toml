@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "perch-hoplite-studio"
+version = "0.1.0"
+description = "Perch Hoplite Studio: a GUI for embedding audio, agile modelling and labelling with Perch Hoplite"
+# Tested on Python 3.12 only (Ubuntu 24.04 ships it; uv installs it elsewhere).
+requires-python = ">=3.12,<3.13"
+# Hoplite pinned to a tested commit (2026-11-30). Bump deliberately, then run tests.
+dependencies = [
+    "perch-hoplite @ git+https://github.com/google-research/perch-hoplite@927caa7",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "soundfile>=0.12",
+]
+
+[project.optional-dependencies]
+# GPU machines (embedding). On macOS this falls back to the CPU build.
+gpu = [
+    "perch-hoplite[tf-cuda] @ git+https://github.com/google-research/perch-hoplite@927caa7 ; sys_platform == 'linux'",
+    # No CUDA on macOS: the gpu option falls back to the CPU build there.
+    "perch-hoplite[tf] @ git+https://github.com/google-research/perch-hoplite@927caa7 ; sys_platform == 'darwin'",
+]
+# CPU-only laptops (labelling / agile modelling)
+cpu = ["perch-hoplite[tf] @ git+https://github.com/google-research/perch-hoplite@927caa7"]
+test = ["pytest", "httpx"]
+
+[project.scripts]
+hoplite-studio = "hoplite_studio.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hoplite_studio = ["data/*.csv", "static/*"]
+
+[tool.uv]
+# Lock for the systems Studio can run on. Windows users run it in WSL2
+# (Linux); native Windows is impossible because perch-hoplite needs
+# s2geometry, which has Linux/macOS-only wheels.
+environments = ["sys_platform == 'linux'", "sys_platform == 'darwin'"]

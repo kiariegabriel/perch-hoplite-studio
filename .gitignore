@@ -1,0 +1,44 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+.venv/
+venv/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Data never belongs in this repository: databases, audio, per-database
+# species lists, trained classifiers, inference output, screenshots.
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+usearch.index
+studio_labels.csv
+studio_classifiers/
+studio_inference/
+studio_queries/
+*.wav
+*.WAV
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.pt
+*.csv
+!src/hoplite_studio/data/*.csv
+shots/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Internal working log (organisation details, local paths): kept local only
+docs/DEVLOG.md

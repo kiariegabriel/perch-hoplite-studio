@@ -1,0 +1,326 @@
+"""End-to-end tests of the web API on a tiny DB with real WAV files."""
+
+import io
+import time
+import os
+import pathlib
+import tempfile
+import unittest
+
+import numpy as np
+import soundfile as sf
+from fastapi.testclient import TestClient
+from ml_collections import config_dict
+from perch_hoplite.db import datatypes
+from perch_hoplite.db import sqlite_usearch_impl
+
+from hoplite_studio import server
+
+LT = datatypes.LabelType
+SR = 48000
+
+
+def make_project(root: pathlib.Path):
+  """Audio folder with two 20 s recordings + a legacy-style Hoplite DB."""
+  audio_dir = root / 'audio'
+  (audio_dir / 'siteA').mkdir(parents=True)
+  t = np.arange(20 * SR) / SR
+  for name in ('r1.WAV', 'r2.WAV'):
+    sf.write(audio_dir / 'siteA' / name, 0.05 * np.sin(2 * np.pi * 3000 * t), SR)
+
+  db_dir = root / 'db'
+  db = sqlite_usearch_impl.SQLiteUSearchDB.create(
+      db_path=str(db_dir), usearch_cfg=sqlite_usearch_impl.get_default_usearch_config(8))
+  sources = config_dict.ConfigDict()
+  sources.audio_globs = [{'dataset_name': 'test', 'base_path': str(audio_dir),
+                          'file_glob': '*/*.WAV'}]
+  db.insert_metadata('audio_sources', sources)
+  dep = db.insert_deployment(name='siteA', project='test')
+  rng = np.random.default_rng(0)
+  recs = []
+  for name in ('r1.WAV', 'r2.WAV'):
+    rec = db.insert_recording(filename=f'siteA/{name}', deployment_id=dep)
+    recs.append(rec)
+    for s in range(0, 20, 5):
+      db.insert_window(rec, [float(s), s + 5.0], rng.normal(size=8).astype(np.float32))
+  db.insert_annotation(recs[0], [5.0, 10.0], 'ant_stridulation_type_1', LT.POSITIVE, 'gabe')
+  db.insert_annotation(recs[0], [10.0, 15.0], 'ant_stridulation_type_1', LT.NEGATIVE, 'gabe')
+  db.commit()
+  return db_dir, audio_dir, recs
+
+
+class ServerTest(unittest.TestCase):
+
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.root = pathlib.Path(self.tmp.name)
+    self.db_dir, self.audio_dir, self.recs = make_project(self.root)
+    self.client = TestClient(server.create_app())
+
+  def tearDown(self):
+    self.tmp.cleanup()
+
+  def open_and_migrate(self):
+    r = self.client.post('/api/open', json={'path': str(self.db_dir)})
+    self.assertEqual(r.status_code, 200, r.text)
+    self.assertFalse(r.json()['studio_ready'])
+    r = self.client.post('/api/migrate')
+    self.assertEqual(r.status_code, 200, r.text)
+    self.assertTrue(r.json()['studio_ready'])
+    return r.json()
+
+  # -- database ---------------------------------------------------------------
+
+  def test_open_refuses_folder_without_db(self):
+    empty = self.root / 'not_a_db'
+    empty.mkdir()
+    r = self.client.post('/api/open', json={'path': str(empty)})
+    self.assertEqual(r.status_code, 400)
+    self.assertIn('No Hoplite database', r.json()['detail'])
+    self.assertFalse((empty / 'hoplite.sqlite').exists())  # nothing created
+
+  def test_labelling_blocked_until_migrated(self):
+    self.client.post('/api/open', json={'path': str(self.db_dir)})
+    r = self.client.get('/api/labels/search?q=wind')
+    self.assertEqual(r.status_code, 409)
+    self.assertIn('prepared', r.json()['detail'])
+
+  def test_status_after_migrate(self):
+    s = self.open_and_migrate()
+    self.assertEqual(s['n_recordings'], 2)
+    self.assertEqual(s['n_windows'], 8)
+    self.assertEqual(s['deployments'], ['siteA'])
+    self.assertEqual(s['labels_added'], ['ant_stridulation_type_1'])
+    self.assertEqual(s['db_labels'][0]['display_name'], 'Ant stridulation type 1')
+    self.assertTrue((self.db_dir / 'studio_labels.csv').exists())
+
+  def test_species_list_edits_apply_without_reopening(self):
+    self.open_and_migrate()
+    self.assertEqual(self.client.get('/api/labels/search?q=zzhyrax').json(), [])
+    path = self.db_dir / 'studio_labels.csv'
+    time.sleep(0.01)
+    with open(path, 'a') as f:
+      f.write('procavia_capensis,Rock Hyrax,biophony,Procavia capensis,zzhyrax\n')
+    os.utime(path, (time.time() + 5, time.time() + 5))   # make the change visible
+    r = self.client.get('/api/labels/search?q=zzhyrax').json()
+    self.assertEqual(r[0]['display_name'], 'Rock Hyrax')
+    ok = self.client.post('/api/review', json={'recording_id': self.recs[1], 'start_s': 0, 'end_s': 5,
+                                                'annotator': 'a', 'others': [{'label': 'procavia_capensis'}]})
+    self.assertEqual(ok.status_code, 200, ok.text)
+    # A broken edit keeps the previous list and says what is wrong.
+    with open(path, 'a') as f:
+      f.write('Bad Label,Bad,other,,\n')
+    os.utime(path, (time.time() + 10, time.time() + 10))
+    self.assertEqual(self.client.get('/api/labels/search?q=zzhyrax').json()[0]['label'], 'procavia_capensis')
+    self.assertIn('species list file has a problem', self.client.get('/api/status').json()['labels_error'])
+
+  def test_new_databases_include_lion_hyena_elephant(self):
+    self.open_and_migrate()
+    for q, name in (('simba', 'Lion'), ('Crocuta', 'Spotted Hyena'), ('tembo', 'African Savanna Elephant')):
+      self.assertEqual(self.client.get(f'/api/labels/search?q={q}').json()[0]['display_name'], name)
+
+  def test_label_search(self):
+    self.open_and_migrate()
+    r = self.client.get('/api/labels/search?q=hadada').json()
+    self.assertEqual(r[0]['display_name'], 'Hadada Ibis')
+    self.assertEqual(r[0]['label'], 'bostrychia_hagedash')
+
+  # -- queues -----------------------------------------------------------------
+
+  def test_queue_existing_labels(self):
+    self.open_and_migrate()
+    r = self.client.post('/api/queue', json={
+        'source': 'existing_labels', 'label': 'ant_stridulation_type_1'}).json()
+    self.assertEqual([(s['start_s'], s['end_s']) for s in r['segments']], [(5.0, 10.0)])
+    self.assertEqual(r['segments'][0]['filename'], 'siteA/r1.WAV')
+    r = self.client.post('/api/queue', json={
+        'source': 'existing_labels', 'label': 'ant_stridulation_type_1',
+        'include_negatives': True}).json()
+    self.assertEqual(len(r['segments']), 2)
+
+  def test_queue_only_without_times_drops_refined(self):
+    self.open_and_migrate()
+    self.save(self.recs[0], 5.0, 10.0, target={'label': 'ant_stridulation_type_1',
+                                               'answer': 'yes', 'calls': [{'start': 1, 'end': 2}]},
+              annotator='gabe')
+    r = self.client.post('/api/queue', json={
+        'source': 'existing_labels', 'label': 'ant_stridulation_type_1',
+        'only_without_times': True}).json()
+    self.assertEqual(r['segments'], [])
+
+  def test_queue_random(self):
+    self.open_and_migrate()
+    r = self.client.post('/api/queue', json={'source': 'random', 'n': 5, 'seed': 1}).json()
+    self.assertEqual(len(r['segments']), 5)
+    self.assertEqual(len({(s['recording_id'], s['start_s']) for s in r['segments']}), 5)
+
+  # -- audio ------------------------------------------------------------------
+
+  def test_audio_clip_native_rate_with_context(self):
+    self.open_and_migrate()
+    r = self.client.get(f'/api/audio?recording_id={self.recs[0]}&start_s=5&end_s=10&context_s=1')
+    self.assertEqual(r.status_code, 200)
+    self.assertEqual(r.headers['X-Clip-Start'], '-1.0000')
+    self.assertEqual(r.headers['X-Clip-End'], '6.0000')
+    data, sr = sf.read(io.BytesIO(r.content))
+    self.assertEqual(sr, SR)
+    self.assertEqual(len(data), 7 * SR)
+
+  def test_audio_context_clamped_at_recording_start(self):
+    self.open_and_migrate()
+    r = self.client.get(f'/api/audio?recording_id={self.recs[0]}&start_s=0&end_s=5&context_s=1')
+    self.assertEqual(r.headers['X-Clip-Start'], '0.0000')
+
+  def test_audio_supports_range_requests(self):
+    # Browsers need byte ranges to seek inside <audio>.
+    self.open_and_migrate()
+    url = f'/api/audio?recording_id={self.recs[0]}&start_s=0&end_s=5'
+    full = self.client.get(url)
+    self.assertEqual(full.headers['Accept-Ranges'], 'bytes')
+    size = len(full.content)
+    r = self.client.get(url, headers={'Range': 'bytes=100-199'})
+    self.assertEqual(r.status_code, 206)
+    self.assertEqual(r.content, full.content[100:200])
+    self.assertEqual(r.headers['Content-Range'], f'bytes 100-199/{size}')
+    r = self.client.get(url, headers={'Range': 'bytes=1000-'})
+    self.assertEqual(r.content, full.content[1000:])
+    r = self.client.get(url, headers={'Range': 'bytes=-50'})
+    self.assertEqual(r.content, full.content[-50:])
+    r = self.client.get(url, headers={'Range': f'bytes={size + 10}-'})
+    self.assertEqual(r.status_code, 416)
+
+  def test_audio_boost(self):
+    self.open_and_migrate()
+    r = self.client.get(f'/api/audio?recording_id={self.recs[0]}&start_s=0&end_s=5&boost=true')
+    data, _ = sf.read(io.BytesIO(r.content))
+    self.assertGreater(np.abs(data).max(), 0.85)
+
+  def test_missing_audio_gives_helpful_message_and_override_fixes_it(self):
+    self.open_and_migrate()
+    moved = self.root / 'moved_audio'
+    self.audio_dir.rename(moved)
+    r = self.client.get(f'/api/audio?recording_id={self.recs[0]}&start_s=0&end_s=5')
+    self.assertEqual(r.status_code, 404)
+    self.assertIn('Cannot find the audio file', r.json()['detail'])
+    r = self.client.post('/api/settings', json={'audio_root': str(moved)})
+    self.assertEqual(r.status_code, 200)
+    r = self.client.get(f'/api/audio?recording_id={self.recs[0]}&start_s=0&end_s=5')
+    self.assertEqual(r.status_code, 200)
+
+  def test_spectrogram_png(self):
+    """Perch-style: audio resampled to 32 kHz, so the top is 16 kHz; mel ticks."""
+    import json
+    self.open_and_migrate()
+    r = self.client.get(f'/api/spectrogram?recording_id={self.recs[0]}&start_s=0&end_s=5')
+    self.assertEqual(r.status_code, 200)
+    self.assertEqual(r.content[:4], b'\x89PNG')
+    self.assertEqual(r.headers['X-Max-Freq-Hz'], '16000')
+    ticks = json.loads(r.headers['X-Freq-Ticks'])
+    self.assertEqual([t[0] for t in ticks], [256, 512, 1024, 2048, 4096, 8192])
+    fracs = [t[1] for t in ticks]
+    self.assertEqual(fracs, sorted(fracs))           # increasing up the image
+    self.assertTrue(0 < fracs[0] and fracs[-1] < 1)
+    # Cropping keeps ticks below the new top, rescaled to the taller image.
+    r = self.client.get(f'/api/spectrogram?recording_id={self.recs[0]}&start_s=0&end_s=5&max_freq_hz=4000')
+    top = int(r.headers['X-Max-Freq-Hz'])
+    self.assertTrue(3900 <= top <= 4200, top)
+    self.assertEqual([t[0] for t in json.loads(r.headers['X-Freq-Ticks'])], [256, 512, 1024, 2048])
+
+  def test_spectrogram_matches_perch_hoplite(self):
+    """The pixels come from Hoplite's own pcen_melspec_display."""
+    import io
+    from unittest import mock
+    from perch_hoplite.agile import embedding_display
+    from hoplite_studio import audio as audio_lib
+    calls = []
+    real = embedding_display.pcen_melspec_display
+    with mock.patch.object(embedding_display, 'pcen_melspec_display',
+                           side_effect=lambda *a, **k: calls.append(a[1]) or real(*a, **k)):
+      png, info = audio_lib.spectrogram_png(np.zeros(SR * 2, np.float32), SR)
+    self.assertEqual(calls, [32000])   # resampled to Perch's display rate first
+
+  # -- reviews ----------------------------------------------------------------
+
+  def save(self, rec, start, end, **body):
+    payload = {'recording_id': rec, 'start_s': start, 'end_s': end,
+               'annotator': body.pop('annotator', 'amina'), **body}
+    return self.client.post('/api/review', json=payload)
+
+  def test_full_review_round_trip(self):
+    self.open_and_migrate()
+    r = self.save(self.recs[1], 0.0, 5.0,
+                  target={'label': 'ant_stridulation_type_1', 'answer': 'yes',
+                          'calls': [{'start': 1.2, 'end': 2.9}, {'start': 3.5, 'end': 4.0}]},
+                  others=[{'label': 'wind', 'note': 'gusty'},
+                          {'label': 'bostrychia_hagedash', 'start': 0.5, 'end': 4.5},
+                          {'label': ''}],  # empty row is ignored
+                  exhaustive=True, note='recorder bumped at end')
+    self.assertEqual(r.status_code, 200, r.text)
+    self.assertEqual(r.json()['rows_saved'], 4)
+
+    seg = self.client.get(f'/api/segment?recording_id={self.recs[1]}&start_s=0&end_s=5').json()
+    rows = sorted(seg['rows'], key=lambda x: (x['label'], x['start'] or 0))
+    self.assertEqual([(x['label'], x['answer'], x['start'], x['end']) for x in rows], [
+        ('ant_stridulation_type_1', 'yes', 1.2, 2.9),
+        ('ant_stridulation_type_1', 'yes', 3.5, 4.0),
+        ('bostrychia_hagedash', 'yes', 0.5, 4.5),
+        ('wind', 'yes', None, None),
+    ])
+    wind = [x for x in rows if x['label'] == 'wind'][0]
+    self.assertEqual(wind['note'], 'gusty')
+    self.assertEqual(wind['segment_note'], 'recorder bumped at end')
+    self.assertTrue(wind['exhaustive'])
+    self.assertEqual(rows[2]['display_name'], 'Hadada Ibis')
+
+  def test_yes_without_times_is_whole_segment(self):
+    self.open_and_migrate()
+    r = self.save(self.recs[1], 5.0, 10.0, target={
+        'label': 'ant_stridulation_type_1', 'answer': 'yes', 'calls': [{'start': None, 'end': None}]})
+    self.assertEqual(r.status_code, 200, r.text)
+    seg = self.client.get(f'/api/segment?recording_id={self.recs[1]}&start_s=5&end_s=10').json()
+    self.assertEqual([(x['answer'], x['start']) for x in seg['rows']], [('yes', None)])
+
+  def test_validation_errors_are_readable(self):
+    self.open_and_migrate()
+    cases = [
+        ({'target': {'label': 'ant_stridulation_type_1', 'answer': None}}, 'Choose Yes, No or Unsure'),
+        ({'target': {'label': 'ant_stridulation_type_1', 'answer': 'yes',
+                     'calls': [{'start': 3, 'end': 2}]}}, 'end must be after start'),
+        ({'others': [{'label': 'wnd'}]}, 'not in the species list'),
+        ({'others': [{'label': 'wind', 'start': 1}]}, 'both start and end'),
+        ({'others': [{'label': 'wind', 'start': 4, 'end': 5.5}]}, 'between 0 and 5'),
+        ({}, 'Background only'),
+        ({'annotator': '  ', 'others': [{'label': 'wind'}]}, 'annotator name'),
+    ]
+    for body, msg in cases:
+      with self.subTest(msg=msg):
+        r = self.save(self.recs[1], 0.0, 5.0, **body)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertIn(msg, r.json()['detail'])
+
+  def test_context_allows_times_beyond_segment(self):
+    self.open_and_migrate()
+    r = self.save(self.recs[1], 5.0, 10.0, others=[{'label': 'wind', 'start': 4.5, 'end': 5.8}],
+                  context_s=1)
+    self.assertEqual(r.status_code, 200, r.text)
+
+  def test_resave_replaces_and_keeps_legacy_rows_of_others(self):
+    self.open_and_migrate()
+    # 'amina' refines gabe's legacy segment; gabe's row must survive.
+    self.save(self.recs[0], 5.0, 10.0, target={
+        'label': 'ant_stridulation_type_1', 'answer': 'yes', 'calls': [{'start': 1, 'end': 2}]})
+    self.save(self.recs[0], 5.0, 10.0, target={
+        'label': 'ant_stridulation_type_1', 'answer': 'no'})
+    seg = self.client.get(f'/api/segment?recording_id={self.recs[0]}&start_s=5&end_s=10').json()
+    self.assertEqual(sorted((x['annotator'], x['answer']) for x in seg['rows']),
+                     [('amina', 'no'), ('gabe', 'yes')])
+
+  def test_gui_is_served(self):
+    r = self.client.get('/')
+    self.assertEqual(r.status_code, 200)
+    self.assertIn('Perch Hoplite Studio', r.text)
+    self.assertEqual(self.client.get('/static/app.js').status_code, 200)
+
+
+if __name__ == '__main__':
+  unittest.main()

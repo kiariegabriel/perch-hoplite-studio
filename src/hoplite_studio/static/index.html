@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Perch Hoplite Studio</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Perch Hoplite Studio</div>
+  <nav class="tabs" role="tablist">
+    <!-- In workflow order. Internally the Review tab is still called "label". -->
+    <button class="tab" role="tab" data-tab="embed" aria-selected="false">1 · Embed audio</button>
+    <button class="tab" role="tab" data-tab="agile" aria-selected="false">2 · Agile modelling</button>
+    <button class="tab" role="tab" data-tab="label" aria-selected="false">3 · Review</button>
+  </nav>
+  <label class="annotator">Your name
+    <input id="annotator" type="text" placeholder="e.g. amina" autocomplete="off">
+  </label>
+</header>
+
+<main>
+  <!-- ================== DATABASE (shared by all tabs) ================== -->
+  <section id="db-section">
+    <div class="card" id="db-card">
+      <div id="db-summary" class="db-summary" hidden>
+        <span>Database: <strong id="db-summary-name"></strong></span>
+        <span id="db-summary-stats" class="hint"></span>
+        <button id="db-change" class="link">Change</button>
+      </div>
+      <div id="db-full">
+      <h2>Database</h2>
+      <p class="hint">The folder that contains <code>hoplite.sqlite</code> (made by the embedding step).</p>
+      <div class="row">
+        <input id="db-path" type="text" class="grow" placeholder="/path/to/my_project_db" autocomplete="off">
+        <button class="browse" data-target="db-path" data-title="Choose a database folder">Browse…</button>
+        <button id="open-db" class="primary">Open</button>
+      </div>
+      <div id="db-status" class="status"></div>
+      <div id="migrate-box" class="notice" hidden>
+        <p><strong>This database needs to be prepared for Perch Hoplite Studio.</strong>
+          This adds columns for call times, notes and other species. Existing labels are kept,
+          and the database keeps working with the Perch notebooks.
+          Make a backup copy first if this is your only copy.</p>
+        <button id="migrate" class="primary">Prepare database</button>
+      </div>
+      <details id="audio-settings" hidden>
+        <summary>Audio folder</summary>
+        <p class="hint">Where the recordings were when the database was made:</p>
+        <ul id="audio-bases" class="mono small"></ul>
+        <p class="hint">If the audio is now somewhere else (another drive or computer), enter that folder:</p>
+        <div class="row">
+          <input id="audio-root" type="text" class="grow" placeholder="leave blank to use the folder above">
+          <button id="save-audio-root">Save</button>
+        </div>
+      </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ LABEL TAB ============================ -->
+  <div id="tab-label" hidden>
+  <section id="setup-view">
+    <div class="card" id="queue-card" hidden>
+      <h2>What do you want to review?</h2>
+      <p class="hint">Go back over segments chosen <em>without</em> a search: to add details to earlier labels,
+        check other people's labels, or survey random segments.</p>
+      <label class="choice"><input type="radio" name="source" value="existing_labels" checked>
+        <span><strong>Segments that already have a label</strong>
+          <span class="hint">add exact call times or other species to earlier Yes/No labels, or check someone else's labels</span></span></label>
+      <div class="indent" id="src-existing">
+        <div class="row">
+          <label>Label <select id="q-label"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="q-negatives"> Also include segments marked No / Unsure</label>
+        <label class="check"><input type="checkbox" id="q-untimed" checked> Only segments without exact call times yet</label>
+      </div>
+
+      <label class="choice"><input type="radio" name="source" value="random">
+        <span><strong>Random segments</strong>
+          <span class="hint">list everything you hear ("I've labelled everything"), and collect honest "no" examples that a search would not find</span></span></label>
+      <div class="indent" id="src-random" hidden>
+        <div class="row">
+          <label>How many <input id="q-n" type="number" min="1" max="2000" value="50" class="num"></label>
+          <label>From <select id="q-deployment"><option value="">all deployments</option></select></label>
+        </div>
+        <div class="row">
+          <label class="grow">Ask about a specific species (optional)
+            <div class="combo" id="q-target-combo"></div></label>
+        </div>
+      </div>
+
+      <div class="row end">
+        <button id="resume" hidden>Resume where I stopped</button>
+        <button id="start" class="primary">Start reviewing</button>
+      </div>
+      <div id="queue-msg" class="msg"></div>
+    </div>
+  </section>
+
+  <div id="label-review-slot">
+  <!-- ============ REVIEW PANEL (moved between tabs by app.js) ============ -->
+  <section id="review-view" hidden>
+    <div class="seg-header">
+      <button id="back" class="link">← Setup</button>
+      <div class="seg-title">
+        <strong id="seg-count"></strong>
+        <span id="seg-where" class="mono small"></span>
+      </div>
+      <div class="progress"><div id="progress-bar"></div></div>
+      <span id="seg-saved" class="small"></span>
+      <button id="find-similar" title="Search the database for segments that sound like this one">🔍 Find similar</button>
+    </div>
+
+    <div class="card player">
+      <div class="row wrap">
+        <button id="play" class="primary play" title="Space">▶ Play</button>
+        <label class="check"><input type="checkbox" id="loop"> Loop</label>
+        <label>Speed
+          <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option></select></label>
+        <label class="check" title="Makes quiet recordings louder"><input type="checkbox" id="boost" checked> Boost volume</label>
+        <label class="check" title="Hear what happens just before and after the segment"><input type="checkbox" id="context"> Hear 1 s before/after</label>
+        <label class="check"><input type="checkbox" id="show-spec"> Show spectrogram</label>
+        <span id="spec-opts" class="spec-opts" hidden>
+          <label>up to <select id="spec-max">
+            <option value="">full range</option><option value="12000">12 kHz</option>
+            <option value="8000">8 kHz</option><option value="4000">4 kHz</option>
+            <option value="2000">2 kHz</option></select></label>
+        </span>
+        <span class="grow"></span>
+        <span class="clock"><span id="clock">0.00</span> s</span>
+      </div>
+      <div id="viz" class="viz" title="Click to jump to a time">
+        <div id="spec-wrap" class="spec-wrap" hidden>
+          <img id="spec" alt="Spectrogram of this segment">
+          <div id="spec-ticks" class="freq-ticks"></div>
+        </div>
+        <div id="bands" class="bands" title="Blue = target calls, orange = other sounds"></div>
+        <div id="bar" class="bar"></div>
+        <div id="marks"></div>
+        <div id="playhead" class="playhead"></div>
+      </div>
+      <div id="audio-msg" class="msg"></div>
+    </div>
+
+    <div class="card" id="target-card" hidden>
+      <h3>Is <span id="target-name" class="target-name"></span> present in this segment?</h3>
+      <div class="answers" role="radiogroup">
+        <button class="answer" data-answer="yes" title="Y">Yes <kbd>Y</kbd></button>
+        <button class="answer" data-answer="no" title="N">No <kbd>N</kbd></button>
+        <button class="answer" data-answer="unsure" title="U">Unsure <kbd>U</kbd></button>
+      </div>
+      <div id="calls-box" hidden>
+        <p class="hint">When does it call? Seconds from the start of the segment. Press <kbd>S</kbd> / <kbd>E</kbd> while listening,
+          or type the numbers. If it calls all the way through, press <strong>⟷ Whole segment</strong> (<kbd>W</kbd>).
+          Leave blank if you can't tell.</p>
+        <div id="calls"></div>
+        <button id="add-call" class="link">+ Add another call</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Other sounds in this segment</h3>
+      <div id="others"></div>
+      <button id="add-other" class="link">+ Add another species or sound</button>
+    </div>
+
+    <div class="card">
+      <label class="check big"><input type="checkbox" id="exhaustive">
+        I've labelled <strong>everything</strong> I can hear in this segment</label>
+      <label class="row">Note <input id="seg-note" type="text" class="grow" placeholder="optional, about the whole segment"></label>
+      <div id="others-reviews" class="others-reviews" hidden></div>
+      <div id="save-msg" class="msg"></div>
+      <div class="row end">
+        <button id="prev">← Previous</button>
+        <button id="skip">Skip →</button>
+        <button id="save" class="primary">Save &amp; next <kbd>Enter</kbd></button>
+      </div>
+      <p class="hint small">Shortcuts (when not typing): <kbd>Space</kbd> play/pause · <kbd>Y</kbd>/<kbd>N</kbd>/<kbd>U</kbd> answer ·
+        <kbd>S</kbd>/<kbd>E</kbd> mark start/end on the highlighted row · <kbd>W</kbd> whole segment · <kbd>Enter</kbd> save &amp; next.
+        While typing: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves.</p>
+    </div>
+  </section>
+  </div><!-- /label-review-slot -->
+  </div><!-- /tab-label -->
+
+  <!-- ============================ AGILE TAB ============================ -->
+  <div id="tab-agile" hidden>
+    <div id="agile-need-db" class="card notice" hidden>Open and prepare a database above first.</div>
+
+    <div class="card" id="agile-query-card">
+      <h2>1. Search for a sound</h2>
+      <div class="row">
+        <label class="grow">What are you looking for? <span class="hint">(the species or sound you will answer Yes/No about)</span>
+          <div class="combo" id="ag-target-combo"></div></label>
+      </div>
+      <p class="hint">Search with:</p>
+      <label class="choice"><input type="radio" name="ag-src" value="audio" checked>
+        <span><strong>An example audio clip</strong><span class="hint">upload a recording that contains the sound</span></span></label>
+      <div class="indent" id="ag-src-audio">
+        <div class="row wrap">
+          <button id="ag-choose-file" class="primary">Choose a file…</button>
+          <span id="ag-file-name" class="mono small">no file chosen</span>
+        </div>
+        <p class="hint small">Studio reads the file where it is; nothing is copied.
+          <label class="upload-link">Studio running on another computer (e.g. a VM)? <span class="link">Upload a file instead</span>
+            <input type="file" id="ag-file" accept="audio/*,.wav,.flac,.mp3,.ogg,.m4a" hidden></label>
+          (uploads are temporary and deleted when Studio stops)</p>
+        <div id="ag-clip" hidden>
+          <div class="row wrap">
+            <label class="grow slider-label">Start of the <strong id="ag-window-len">5</strong> s window
+              <input id="ag-slider" type="range" min="0" max="0" step="0.05" value="0"></label>
+            <input id="ag-start" type="text" inputmode="decimal" class="time" value="0" title="Exact start time"> s
+            <span id="ag-clip-info" class="hint"></span>
+          </div>
+          <div class="qspec-title">Whole clip <span class="hint">— click to move the window, or drag the slider</span></div>
+          <div id="ag-full-wrap" class="spec-wrap qspec" title="Click to centre the window here">
+            <img id="ag-full-spec" alt="Spectrogram of the whole clip">
+            <div id="ag-full-ticks" class="freq-ticks"></div>
+            <div id="ag-win-box" class="win-box"></div>
+            <div id="ag-full-playhead" class="playhead"></div>
+          </div>
+          <div id="ag-full-axis" class="time-axis"></div>
+          <div class="row player-row"><span class="player-label">▶ Whole clip</span>
+            <audio id="ag-clip-audio" controls preload="auto"></audio></div>
+          <div class="qspec-title">Selected window <span id="ag-win-range" class="hint"></span></div>
+          <div class="spec-wrap qspec win">
+            <img id="ag-clip-spec" alt="Spectrogram of the selected window">
+            <div id="ag-win-ticks" class="freq-ticks"></div>
+          </div>
+          <div id="ag-win-axis" class="time-axis win"></div>
+          <div class="row player-row"><span class="player-label">▶ Selected window</span>
+            <audio id="ag-window-audio" controls preload="auto"></audio></div>
+        </div>
+      </div>
+      <label class="choice"><input type="radio" name="ag-src" value="centroid">
+        <span><strong>Segments already labelled "yes" for this species</strong>
+          <span class="hint">the average of everything labelled so far, good for finding more of the same</span></span></label>
+      <label class="choice"><input type="radio" name="ag-src" value="segment" id="ag-src-segment-radio">
+        <span><strong>A segment from this database</strong>
+          <span class="hint" id="ag-segment-desc">use the 🔍 Find similar button while labelling a segment</span></span></label>
+
+      <p class="hint">What kind of results?</p>
+      <label class="choice"><input type="radio" name="ag-mode" value="top" checked>
+        <span><strong>Most similar</strong><span class="hint">the clearest matches</span></span></label>
+      <label class="choice"><input type="radio" name="ag-mode" value="target">
+        <span><strong>Around a chosen similarity</strong>
+          <span class="hint">weaker, quieter or partial calls, look-alikes and "no" examples: pick a point on the score scale below</span></span></label>
+      <div id="ag-target-box" class="indent" hidden>
+        <div class="hist-caption hint">Bars: how similar 2,048 random segments are to your query (right = more similar).
+          Green dashed line: the most similar segment in the whole database.</div>
+        <div id="ag-hist" class="hist"></div>
+        <div class="row wrap">
+          <label>Target similarity <input id="ag-target-score" type="text" inputmode="decimal" class="time"></label>
+          <input id="ag-target-slider" type="range" class="grow" step="0.01">
+          <span id="ag-target-hint" class="hint"></span>
+        </div>
+      </div>
+
+      <details class="advanced">
+        <summary>Search options</summary>
+        <div class="row wrap">
+          <label>Number of results <input id="ag-n" type="number" min="1" max="500" value="50" class="num"></label>
+          <label class="check"><input type="checkbox" id="ag-hide" checked> Hide segments I've already answered for this species</label>
+          <label class="check" title="Compares against every segment instead of a fast index. Slower, slightly more complete."><input type="checkbox" id="ag-thorough"> Thorough search</label>
+        </div>
+      </details>
+      <div class="row end"><button id="ag-search" class="primary">Search</button></div>
+      <div id="ag-search-msg" class="msg"></div>
+    </div>
+
+    <div class="card" id="agile-results-card" hidden>
+      <div class="row wrap results-head">
+        <h2 class="grow">2. Label the results</h2>
+        <span id="ag-results-desc" class="hint"></span>
+        <div class="toggle" role="group" aria-label="Results view">
+          <button id="ag-view-list" class="toggle-btn" aria-pressed="true">☰ List</button>
+          <button id="ag-view-grid" class="toggle-btn" aria-pressed="false">▦ Grid</button>
+        </div>
+      </div>
+      <div id="ag-progress" class="small hint"></div>
+      <div id="ag-list-view" class="list-layout">
+        <ol id="ag-list" class="result-list"></ol>
+        <div id="agile-review-slot" class="list-review"></div>
+      </div>
+      <div id="ag-grid-view" hidden>
+        <p class="hint small">Quick answers here only change the Yes/No/Unsure for <span class="ag-target-name"></span>;
+          call times, other species and notes you added in the list view are kept. Use <strong>⋯ Details</strong> for the full form.</p>
+        <div id="ag-grid" class="grid"></div>
+      </div>
+    </div>
+
+    <div class="card" id="agile-train-card">
+      <h2>3. Train a classifier</h2>
+      <p class="hint">Uses every Yes/No answered so far (by anyone). Tick the species/sounds to include.
+        Each one needs some "yes" <em>and</em> some "no" answers.</p>
+      <table class="labels-table">
+        <thead><tr><th></th><th>Species / sound</th><th class="num" title="Segments answered Yes">Yes</th>
+          <th class="num" title="Segments answered No">No</th><th class="num" title="No, because someone ticked 'I've labelled everything' and did not list it">No (from "everything")</th>
+          <th class="num" title="Different recordings with a Yes">Recordings with Yes</th></tr></thead>
+        <tbody id="ag-labels"></tbody>
+      </table>
+      <details class="advanced">
+        <summary>What do these numbers mean?</summary>
+        <ul class="small">
+          <li>Every number counts <strong>segments</strong> (the 5 s pieces the model scores), not answers or calls.
+            Several calls in one segment count once; a call that runs over a segment edge (≥ 0.5 s on each side) counts for both segments.</li>
+          <li><strong>Yes / No</strong>: segments where someone answered Yes / No for that species, by any annotator.
+            Unsure answers are not counted. If annotators disagree, the segment counts on the side most of them chose (a tie counts as Yes; training uses the split, e.g. 0.5).</li>
+          <li><strong>No (from "everything")</strong>: segments where someone ticked <em>I've labelled everything I can hear</em>
+            and did not list this species, so it counts as absent there.</li>
+          <li><strong>Recordings with Yes</strong>: how many different audio files those Yes segments come from.
+            More recordings = more variety (sites, times, background), which matters more than the raw count.</li>
+        </ul>
+      </details>
+      <details class="advanced">
+        <summary>Training options</summary>
+        <div class="row wrap">
+          <label title="A call counts for a 5 s segment only if at least this much of it is inside (or half the call, if shorter)">
+            Minimum call overlap <input id="ag-overlap" type="text" inputmode="decimal" class="time" value="0.5"> s</label>
+          <label class="check" title="When 'I've labelled everything' is ticked, species not listed count as No">
+            <input type="checkbox" id="ag-exhaustive" checked> Use "labelled everything" as No answers</label>
+          <label>Training steps <input id="ag-steps" type="number" min="16" max="5000" value="128" class="num"></label>
+        </div>
+      </details>
+      <div class="row">
+        <label class="grow">Name <span class="hint">(training again with the same name replaces that classifier; use a new name to keep both)</span>
+          <input id="ag-clf-name" type="text" placeholder="e.g. ants v3"></label>
+        <button id="ag-train" class="primary">Train classifier</button>
+      </div>
+      <div id="ag-train-msg" class="msg"></div>
+      <div id="ag-train-report"></div>
+
+      <h3>Use a classifier</h3>
+      <div class="row wrap">
+        <label>Classifier <select id="ag-clf"></select></label>
+        <label>for <select id="ag-clf-label"></select></label>
+      </div>
+      <div id="ag-clf-hist-box" hidden>
+        <div class="hist-caption hint">Bars: how this classifier scores 2,048 random segments (logit; right = more likely the sound).
+          Grey dashed line: 50%. Green dashed line: the highest-scoring segment in the whole database.</div>
+        <div id="ag-clf-hist" class="hist"></div>
+      </div>
+      <div class="row wrap">
+        <button id="ag-review-top" title="Segments the classifier is most confident contain the sound">Review highest scores</button>
+        <button id="ag-review-border" title="Segments whose score is closest to the chosen logit (margin sampling)">Review around logit</button>
+        <input id="ag-logit" type="text" inputmode="decimal" class="time" value="0" title="0 = 50% sure">
+        <span class="hint">0 = 50% sure (most useful to label next) · −2 ≈ 12% · +2 ≈ 88%</span>
+      </div>
+      <details class="advanced">
+        <summary>Review options</summary>
+        <label title="Like the notebook's sample_size: score a different random subset of segments each time (faster on very large databases, and varies the results). Blank = all segments; the notebook's default of 1,000,000 also means all of them unless the database is bigger.">
+          Search a random sample of <input id="ag-sample" type="number" min="100" class="num" placeholder="all"> segments</label>
+      </details>
+      <div id="ag-clf-msg" class="msg"></div>
+
+      <h3>Run on all audio → CSV</h3>
+      <p class="hint">Scores every segment with the classifier above and writes one row per segment and species
+        that scores above the threshold. The file is saved in the database folder (<code>studio_inference/</code>).</p>
+      <div class="row wrap">
+        <label title="Logit 0 = 50% probability. Higher = fewer, more confident detections.">Threshold
+          <input id="ag-threshold" type="text" inputmode="decimal" class="time" value="0"></label>
+        <span class="hint">0 = 50% sure · 2 ≈ 88% (fewer, more confident) · −2 ≈ 12% (more, less certain)</span>
+      </div>
+      <div class="row">
+        <label class="grow">File name <span class="hint">(filled in for you; change it if you like)</span>
+          <input id="ag-csv-name" type="text" autocomplete="off"></label>
+        <button id="ag-infer" class="primary">Run</button>
+      </div>
+      <div id="ag-job" class="job" hidden>
+        <div class="progress"><div id="ag-job-bar"></div></div>
+        <span id="ag-job-msg" class="small"></span>
+        <button id="ag-job-cancel" class="link">Stop</button>
+      </div>
+      <div id="ag-infer-msg" class="msg"></div>
+      <div id="ag-runs"></div>
+    </div>
+  </div><!-- /tab-agile -->
+
+  <!-- ============================ EMBED TAB ============================ -->
+  <div id="tab-embed" hidden>
+    <div id="em-gpu" class="card gpu-banner"></div>
+
+    <div class="card">
+      <h2>1. Audio to embed</h2>
+      <div class="row">
+        <label class="grow">Folder with the recordings
+          <input id="em-base" type="text" placeholder="/media/me/recorder_data/site_x" autocomplete="off"></label>
+        <button class="browse" data-target="em-base" data-title="Choose the folder with your recordings">Browse…</button>
+      </div>
+      <div class="row">
+        <label class="grow">Which files <span class="hint">(found automatically; <code>*</code> = any name, one <code>*/</code> per subfolder level; case-sensitive)</span>
+          <input id="em-glob" type="text" placeholder="e.g. */*.wav" autocomplete="off"></label>
+        <button id="em-scan" class="primary">Check files</button>
+      </div>
+      <div id="em-scan-msg" class="msg"></div>
+      <div id="em-scan-result" class="scan-result" hidden></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Model</h2>
+      <div id="em-models"></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Where to save the database</h2>
+      <div class="row">
+        <label class="grow">Database folder <span class="hint">(new, or an existing one made with the same model to add more audio)</span>
+          <input id="em-db" type="text" autocomplete="off"></label>
+        <button class="browse" data-target="em-db" data-title="Choose where to save the database">Browse…</button>
+      </div>
+      <div class="row">
+        <label>Dataset name <input id="em-dataset" type="text" autocomplete="off" placeholder="e.g. soil_2025"></label>
+        <span class="hint">Names this batch of audio inside the database. Re-use it to continue a stopped run.</span>
+      </div>
+      <div id="em-check-msg" class="msg"></div>
+      <details class="advanced">
+        <summary>More options</summary>
+        <div class="row wrap">
+          <label title="Long files are processed in chunks of this length to limit memory use">Chunk length
+            <input id="em-shard" type="number" min="5" max="3600" value="60" class="num"> s</label>
+          <label class="check"><input type="checkbox" id="em-use-dt"> Read recording date/time from file names, format</label>
+          <input id="em-dt" type="text" class="mono" placeholder="%Y%m%d_%H%M%S" autocomplete="off">
+          <span class="hint">(times are stored as UTC)</span>
+        </div>
+      </details>
+      <div class="row end"><button id="em-start" class="primary">Start embedding</button></div>
+      <div id="em-start-msg" class="msg"></div>
+    </div>
+
+    <div class="card" id="em-job-card" hidden>
+      <h2>Embedding</h2>
+      <p id="em-job-desc" class="hint mono small"></p>
+      <div class="job">
+        <div class="progress big"><div id="em-job-bar"></div></div>
+        <span id="em-job-pct" class="small"></span>
+      </div>
+      <p id="em-job-msg"></p>
+      <div class="row">
+        <button id="em-stop">Stop</button>
+        <span class="hint">Stopping keeps everything embedded so far; start again with the same settings to continue.</span>
+      </div>
+      <div id="em-job-result"></div>
+    </div>
+  </div><!-- /tab-embed -->
+</main>
+
+<!-- Folder browser (shared) -->
+<div id="fs-modal" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="fs-title">
+    <h3 id="fs-title">Choose a folder</h3>
+    <div class="row wrap"><span id="fs-shortcuts"></span></div>
+    <div class="row"><button id="fs-up" title="Parent folder">⬆ Up</button>
+      <input id="fs-path" type="text" class="grow mono" autocomplete="off"><button id="fs-go">Go</button></div>
+    <ul id="fs-list" class="fs-list"></ul>
+    <div id="fs-info" class="hint small"></div>
+    <div class="row end"><button id="fs-cancel">Cancel</button><button id="fs-choose" class="primary">Use this folder</button></div>
+  </div>
+</div>
+
+<audio id="audio" preload="auto"></audio>
+<script src="/static/app.js"></script>
+<script src="/static/agile.js"></script>
+<script src="/static/embed.js"></script>
+</body>
+</html>
