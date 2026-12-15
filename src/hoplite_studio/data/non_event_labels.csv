@@ -1,5 +1,9 @@
 label,display_name,category,scientific_name,aliases
-background,Background only (nothing of interest),other,,nothing;empty;silence;quiet;no sound;noise
+background,Background only (nothing of interest),other,,nothing;empty;no sound;noise
+anthropophony,Anthropophony (any human-made sound),anthropophony,,anthrophony;human-made;man-made;human noise;anthropogenic
+geophony,Geophony (any natural non-living sound),geophony,,geophonic;natural noise;weather;abiotic
+biophony,Biophony (any animal sound),biophony,,biophonic;biotic;animal sound;wildlife
+silence,Silence,other,,quiet;no sound;nothing
 wind,Wind,geophony,,breeze;gust;windy
 rain,Rain,geophony,,drizzle;raindrops;downpour;storm
 thunder,Thunder,geophony,,storm;lightning
