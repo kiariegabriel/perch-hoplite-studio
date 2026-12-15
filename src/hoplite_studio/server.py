@@ -568,6 +568,16 @@ def create_app(db_path: str | None = None,
   app.mount('/static', staticfiles.StaticFiles(directory=str(static_dir)),
             name='static')
 
+  @app.middleware('http')
+  async def revalidate_gui(request: fastapi.Request, call_next):
+    # The browser must check for a newer page/script on every load (a cheap
+    # "not modified" reply if unchanged), so an update shows up without a
+    # hard refresh.
+    response = await call_next(request)
+    if request.url.path == '/' or request.url.path.startswith('/static/'):
+      response.headers['Cache-Control'] = 'no-cache'
+    return response
+
   @app.get('/')
   def index():
     return responses.FileResponse(str(static_dir / 'index.html'))

@@ -171,6 +171,11 @@ class ServerTest(unittest.TestCase):
     self.assertEqual(r.status_code, 409)
     self.assertIn('Bad Label', path.read_text())
 
+  def test_gui_files_are_revalidated(self):
+    for path in ('/', '/static/app.js', '/static/species.js'):
+      r = self.client.get(path)
+      self.assertEqual((r.status_code, r.headers.get('cache-control')), (200, 'no-cache'), path)
+
   def test_label_search(self):
     self.open_and_migrate()
     self.load_example_list()
