@@ -136,8 +136,23 @@ async function embedOnTabShown() {
 
 function emBanner() {
   const g = $('em-gpu');
-  const birdnet = emModel().startsWith('birdnet');
-  if (birdnet) {
+  const model = emModel();
+  if (model === 'birdnet_v3.0') {
+    const m = em.models;
+    const dl = m.birdnet_v3_downloaded ? '' :
+      ' The first run downloads the model (345 MB) from Zenodo; after that it works offline.';
+    if (m.has_gpu && m.onnx_gpu) {
+      g.className = 'card gpu-banner ok';
+      g.textContent = `✓ GPU found: ${m.gpus.join(', ')}. BirdNET 3.0 will run on it.` + dl;
+    } else if (m.has_gpu) {
+      g.className = 'card gpu-banner warn';
+      g.textContent = '⚠ This computer has a GPU, but the GPU build of onnxruntime (which BirdNET 3.0 ' +
+        'needs) is not installed, so BirdNET 3.0 will run on the CPU. Run "hoplite-studio update" to install it.' + dl;
+    } else {
+      g.className = 'card gpu-banner warn';
+      g.textContent = 'ℹ No GPU found: BirdNET 3.0 will run on the CPU. That works, but large datasets take a while.' + dl;
+    }
+  } else if (model.startsWith('birdnet')) {
     g.className = 'card gpu-banner warn';
     g.textContent = 'ℹ BirdNET runs on the CPU (TensorFlow Lite), even on a computer with a GPU. ' +
       'Expect it to be slower than Perch v2 on a GPU.';
@@ -206,8 +221,10 @@ function emRenderScan(s) {
 }
 
 let checkTimer = null;
+let checkSeq = 0;   // only the newest check may update the message
 function emCheck() {
   clearTimeout(checkTimer);
+  const seq = ++checkSeq;
   checkTimer = setTimeout(async () => {
     const db = $('em-db').value.trim();
     const ds = $('em-dataset').value.trim();
@@ -217,9 +234,10 @@ function emCheck() {
     try {
       const r = await (await api('/api/embed/check', { method: 'POST', body: {
         db_path: db, model_key: emModel(), dataset_name: ds } })).json();
+      if (seq !== checkSeq) return;   // the form changed while this was checked
       em.checkOk = true;
       showMsg($('em-check-msg'), (r.status === 'new' ? '✓ ' : 'ℹ ') + r.message, r.status === 'new' ? 'ok' : '');
-    } catch (e) { showMsg($('em-check-msg'), e.message, 'error'); }
+    } catch (e) { if (seq === checkSeq) showMsg($('em-check-msg'), e.message, 'error'); }
   }, 300);
 }
 for (const [id, key] of [['em-db', 'db'], ['em-dataset', 'dataset']]) {

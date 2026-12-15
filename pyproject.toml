@@ -25,9 +25,17 @@ gpu = [
     "perch-hoplite[tf-cuda] @ git+https://github.com/google-research/perch-hoplite@927caa7 ; sys_platform == 'linux'",
     # No CUDA on macOS: the gpu option falls back to the CPU build there.
     "perch-hoplite[tf] @ git+https://github.com/google-research/perch-hoplite@927caa7 ; sys_platform == 'darwin'",
+    # BirdNET 3.0 (ONNX). The GPU build uses the CUDA 12 / cuDNN 9 pip
+    # packages that tf-cuda installs (and runs on the CPU without a GPU).
+    # 1.27+ is built for CUDA 13: raise this cap only together with TensorFlow.
+    "onnxruntime-gpu>=1.21,<1.27 ; sys_platform == 'linux'",
+    "onnxruntime>=1.21 ; sys_platform == 'darwin'",
 ]
 # CPU-only laptops (labelling / agile modelling)
-cpu = ["perch-hoplite[tf] @ git+https://github.com/google-research/perch-hoplite@927caa7"]
+cpu = [
+    "perch-hoplite[tf] @ git+https://github.com/google-research/perch-hoplite@927caa7",
+    "onnxruntime>=1.21",
+]
 test = ["pytest", "httpx"]
 
 [project.scripts]

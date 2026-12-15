@@ -49,7 +49,11 @@ def gpu_info() -> dict[str, Any]:
              for g in gpus]
   except Exception:  # pylint: disable=broad-except
     names = []
-  return {'has_gpu': bool(names), 'gpus': names}
+  from hoplite_studio import models  # pylint: disable=g-import-not-at-top
+  return {'has_gpu': bool(names), 'gpus': names,
+          # BirdNET 3.0 runs on onnxruntime, which needs its own GPU build.
+          'onnx_gpu': models.onnx_gpu_available(),
+          'birdnet_v3_downloaded': models.birdnet_v3_ready()}
 
 
 def register(app: fastapi.FastAPI, studio: Any, user_error: type[Exception]) -> None:

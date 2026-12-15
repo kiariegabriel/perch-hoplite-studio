@@ -30,6 +30,8 @@ from perch_hoplite.agile import timestamp_resolver as ts_resolver
 from perch_hoplite.agile import source_info
 from perch_hoplite.db import sqlite_usearch_impl
 
+from hoplite_studio import models
+
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.ogg', '.aiff', '.aif'}
 
 # Models offered in the GUI: each was loaded and run on this setup.
@@ -37,6 +39,10 @@ MODELS = [
     {'key': 'perch_v2', 'name': 'Perch v2 (recommended)',
      'about': 'Birds, insects, amphibians, mammals and more. 5 s windows. '
               'Fast on a GPU; works without one, but slowly.'},
+    {'key': 'birdnet_v3.0', 'name': 'BirdNET 3.0',
+     'about': 'Birds, plus other animals (11,709 species). 3 s windows, 32 kHz. '
+              'Uses the GPU when there is one. The first use downloads the model '
+              '(345 MB, Apache 2.0) from Zenodo.'},
     {'key': 'birdnet_V2.4', 'name': 'BirdNET 2.4',
      'about': 'Birds. 3 s windows, 48 kHz. Runs on the CPU (TensorFlow Lite) even '
               'when there is a GPU, so it is slower than Perch v2 on a GPU machine.'},
@@ -179,6 +185,9 @@ def preset_identity(model_key: str) -> tuple[str, int]:
   """(Hoplite model_key, embedding_dim) a preset writes into model_config."""
   from perch_hoplite.zoo import model_configs  # pylint: disable=g-import-not-at-top
 
+  own = models.preset_identity(model_key)
+  if own is not None:
+    return own
   preset = model_configs.get_preset_model_config(model_key)
   return preset.model_key, int(preset.embedding_dim)
 
@@ -388,6 +397,10 @@ def load_preset(model_key: str):
   """(embedding model, Hoplite ModelConfig) for a preset. Tests replace this."""
   from perch_hoplite.zoo import model_configs  # pylint: disable=g-import-not-at-top
 
+  if model_key == models.BIRDNET_V3:
+    return models.BirdNetV3(), embed.ModelConfig(
+        model_key=models.BIRDNET_V3, embedding_dim=models.BIRDNET_V3_EMBEDDING_DIM,
+        model_config=models.birdnet_v3_config())
   preset = model_configs.get_preset_model_config(model_key)
   return preset.load_model(), embed.ModelConfig(
       model_key=preset.model_key, embedding_dim=preset.embedding_dim,
@@ -418,6 +431,22 @@ def run_embedding(
           f'None of the file names contain a date in the format {datetime_format} '
           f'(e.g. "{stems[0]}"). Untick "Read recording date/time from file names" '
           'in More options, or fix the format.')
+  if model_key == models.BIRDNET_V3 and not models.birdnet_v3_ready():
+    def downloading(done: int, total: int) -> None:
+      if progress.should_stop():
+        raise StopRequested()
+      progress.phase = f'downloading BirdNET 3.0 ({done / 1e6:.0f} of {total / 1e6:.0f} MB)'
+    progress.phase = 'downloading BirdNET 3.0'
+    try:
+      models.ensure_birdnet_v3(downloading)
+    except StopRequested:
+      return {'db_path': str(pathlib.Path(db_path).expanduser()), 'stopped': True,
+              'windows_in_db': 0, 'chunks_embedded': 0, 'chunks_skipped': 0, 'errors': [],
+              'n_errors': 0, 'files_without_embeddings': [], 'n_files_without_embeddings': 0,
+              'n_files_without_date': n_without_date, 'model': model_key,
+              'elapsed_s': round(time.time() - progress.started, 1)}
+    except models.ModelDownloadError as e:
+      raise EmbedError(str(e)) from e
   progress.phase = 'loading the model'
   model, model_config = load_preset(model_key)
   out = pathlib.Path(db_path).expanduser()

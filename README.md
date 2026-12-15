@@ -91,8 +91,29 @@ pick a model, choose where to save the database, and **Start embedding**.
 * **Stop** keeps everything done so far; start again with the same settings
   to continue (finished chunks are skipped, not re-embedded).
 * To add more audio later, choose the same database folder and model.
-* Models offered: Perch v2 (default), BirdNET 2.4, Perch v1, SurfPerch,
-  multispecies whale. Without a GPU, embedding runs at roughly real time.
+* Models offered: Perch v2 (default), BirdNET 3.0, BirdNET 2.4, Perch v1,
+  SurfPerch, multispecies whale. Without a GPU, embedding runs at roughly real time.
+
+### BirdNET 3.0
+
+BirdNET 3.0 ("BirdNET+ V3.0 Global 12K", 11,709 species, mostly birds) looks
+at **3 s windows at 32 kHz** and gives 1,280 numbers per window. Studio runs
+the official ONNX file with ONNX Runtime and gets exactly what the official
+`birdnet` package gets (checked: cosine similarity 1.0 on real recordings).
+
+* **First use downloads the model** (345 MB) from
+  [Zenodo](https://zenodo.org/records/24362980) and checks its SHA-256. It is
+  kept in `~/.cache/hoplite-studio/models/` (set `HOPLITE_STUDIO_MODEL_DIR` to
+  use another folder). Offline computer: put `BirdNET+_V3.0_Global_12K_FP32.onnx`
+  in that folder yourself.
+* **GPU:** used when there is one (`onnxruntime-gpu`, which uses the CUDA 12
+  libraries TensorFlow installs). Without one it runs on the CPU, still
+  fast: 21 minutes of audio took 11 s on a 20-thread laptop CPU (i9-13900H).
+* The database records the model as `birdnet_v3.0`. Hoplite's own notebooks do
+  not know this model, so they can open such a database but cannot embed new
+  query clips with it; Studio can.
+* The model is licensed Apache 2.0 with the BirdNET team's acceptable use
+  policy (see the Zenodo page). Studio does not include the model; it downloads it.
 
 Differences from Hoplite's notebook embedding: model calls run one at a time
 on the GPU (benchmark on an 8 GB RTX 4060, 6.1 h of audio: ~100 s and ~2.4 GB
