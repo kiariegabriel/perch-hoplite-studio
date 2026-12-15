@@ -262,3 +262,19 @@ main:has(#tab-agile:not([hidden])) { max-width: 1400px; }
 .list-preview { overflow-y: auto; max-height: 46vh; }
 .list-preview ul { margin: 4px 0 10px; padding-left: 20px; columns: 2; font-size: 0.9rem; }
 .list-preview li { break-inside: avoid; }
+
+/* ---- clear labels ---- */
+.clear-body { overflow-y: auto; }
+.clear-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.checklist { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; max-height: 200px; overflow-y: auto; }
+.checklist label { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+.checklist .n { margin-left: auto; color: var(--muted); font-size: 0.85rem; }
+.clear-preview table { border-collapse: collapse; margin: 6px 0; font-size: 0.9rem; }
+.clear-preview td, .clear-preview th { padding: 3px 10px; border-bottom: 1px solid var(--line); text-align: right; }
+.clear-preview td:first-child, .clear-preview th:first-child { text-align: left; }
+.clear-preview .warn { color: #92400e; background: #fffaf0; border: 1px solid #f0d9a8; border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
+button.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
+button.danger:disabled { opacity: 0.45; }
+.backups { list-style: none; padding: 0; margin: 4px 0; }
+.backups li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid #eef0ee; }
+.backups li button { margin-left: auto; }

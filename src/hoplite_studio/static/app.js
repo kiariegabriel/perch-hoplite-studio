@@ -815,6 +815,8 @@ function collectForm() {
     context_s: $('context').checked ? 1 : 0,
     others: [],
   };
+  // Remember what was being searched for (Agile modelling results only).
+  if (state.queue.kind === 'agile' && target) body.query_label = target.label;
   const num = (v) => (Number.isNaN(v) ? undefined : v);  // NaN -> let server complain
   if (target) {
     body.target = { label: target.label, answer: state.answer, calls: [] };

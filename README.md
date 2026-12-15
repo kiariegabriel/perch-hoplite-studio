@@ -123,8 +123,29 @@ project adds its own:
 * **Load example list (Kenya)**: 164 Kenyan birds plus lion, spotted hyena and
   African savanna elephant.
 
+* **Remove an entry** added by mistake (Species list panel); refused while
+  any labels use it.
+
 The file can also be edited in Excel; Studio notices the change. Annotators
 search by common name, scientific name or other names.
+
+## Clearing labels
+
+**Clear labels** in the database bar deletes labels in bulk, filtered by
+class, annotator and answer (yes/no/unsure). Clearing a class removes every
+label of that class, whether it was the search target or noted as another
+sound, and leaves the other classes alone. An option also removes the other
+sounds saved in the same reviews; the preview lists them. You confirm by
+typing the class name (or `DELETE`). Before deleting, the rows are saved to
+`label_backups/` in the database folder (a restorable `.json` and a readable
+`.csv`); **Undo** puts them back. Segments marked "I've labelled everything"
+that lose only some labels have that mark removed (restored by Undo), so a
+cleared class is not treated as absent in training.
+
+Since schema v2, each label saved from an Agile-modelling search also records
+what was being searched for (`query_label`). Older labels have it empty.
+Databases from older Studio versions are upgraded automatically when opened
+(one empty column is added; notebooks are unaffected).
 
 ## Prepare a database
 

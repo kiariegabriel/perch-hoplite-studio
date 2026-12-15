@@ -60,6 +60,18 @@ class ServerTest(unittest.TestCase):
   def tearDown(self):
     self.tmp.cleanup()
 
+  def studio_db(self):
+    """A second connection to the test DB, for checking stored rows."""
+    import contextlib
+    @contextlib.contextmanager
+    def cm():
+      db = sqlite_usearch_impl.SQLiteUSearchDB.create(str(self.db_dir))
+      try:
+        yield db
+      finally:
+        db.db.close()
+    return cm()
+
   def open_and_migrate(self):
     r = self.client.post('/api/open', json={'path': str(self.db_dir)})
     self.assertEqual(r.status_code, 200, r.text)
@@ -303,6 +315,84 @@ class ServerTest(unittest.TestCase):
     payload = {'recording_id': rec, 'start_s': start, 'end_s': end,
                'annotator': body.pop('annotator', 'amina'), **body}
     return self.client.post('/api/review', json=payload)
+
+  # -- clearing labels --------------------------------------------------------
+
+  def _two_reviews(self):
+    """Hyena search: hyena yes + insects, exhaustive. Lion search: lion yes +
+    hyena as a secondary sound. Plus a 'b' annotator's hyena 'no'."""
+    self.open_and_migrate()
+    self.load_example_list()
+    ok = lambda r: self.assertEqual(r.status_code, 200, r.text)
+    ok(self.save(self.recs[1], 0.0, 5.0, query_label='crocuta_crocuta', exhaustive=True,
+                 target={'label': 'crocuta_crocuta', 'answer': 'yes', 'calls': []},
+                 others=[{'label': 'insects'}]))
+    ok(self.save(self.recs[1], 5.0, 10.0, query_label='panthera_leo',
+                 target={'label': 'panthera_leo', 'answer': 'yes', 'calls': []},
+                 others=[{'label': 'crocuta_crocuta'}]))
+    ok(self.save(self.recs[0], 0.0, 5.0, annotator='b',
+                 target={'label': 'crocuta_crocuta', 'answer': 'no', 'calls': []}))
+
+  def counts(self):
+    return {d['label']: d['total'] for d in self.client.get('/api/labels/clear/options').json()['classes']}
+
+  def test_search_target_is_recorded(self):
+    self._two_reviews()
+    rows = self.client.get('/api/labels/export').text
+    self.assertIn('crocuta_crocuta', rows)
+    with self.studio_db() as db:
+      got = {(a.label, a.query_label) for a in db.get_all_annotations()}
+    self.assertIn(('insects', 'crocuta_crocuta'), got)
+    self.assertIn(('crocuta_crocuta', 'panthera_leo'), got)
+    self.assertIn(('crocuta_crocuta', None), got)       # Review tab: no search
+
+  def test_clear_one_class_backup_and_undo(self):
+    self._two_reviews()
+    sel = {'labels': ['crocuta_crocuta']}
+    pre = self.client.post('/api/labels/clear/preview', json=sel).json()
+    self.assertEqual((pre['n_rows'], pre['confirm_phrase'], pre['n_unflagged']), (3, 'Spotted Hyena', 1))
+    bad = self.client.post('/api/labels/clear', json={**sel, 'expected_rows': 3, 'confirm': 'yes'})
+    self.assertEqual(bad.status_code, 400)
+    self.assertIn('type: Spotted Hyena', bad.json()['detail'])
+    stale = self.client.post('/api/labels/clear', json={**sel, 'expected_rows': 2, 'confirm': 'spotted hyena'})
+    self.assertIn('Preview again', stale.json()['detail'])
+    done = self.client.post('/api/labels/clear', json={**sel, 'expected_rows': 3, 'confirm': 'spotted hyena'})
+    self.assertEqual(done.status_code, 200, done.text)
+    self.assertEqual(self.counts(), {'ant_stridulation_type_1': 2, 'insects': 1, 'panthera_leo': 1})   # others kept
+    with self.studio_db() as db:
+      self.assertEqual([a.exhaustive for a in db.get_all_annotations() if a.label == 'insects'], [0])
+    self.assertTrue(pathlib.Path(done.json()['backup']).is_file())
+    backups = self.client.get('/api/labels/clear/options').json()['backups']
+    self.assertEqual(backups[0]['n_rows'], 3)
+    undo = self.client.post('/api/labels/clear/undo', json={'file': backups[0]['file']})
+    self.assertEqual(undo.json()['restored'], 3)
+    self.assertEqual(self.counts(), {'ant_stridulation_type_1': 2, 'crocuta_crocuta': 3, 'insects': 1, 'panthera_leo': 1})
+    with self.studio_db() as db:
+      anns = db.get_all_annotations()
+      self.assertEqual([a.exhaustive for a in anns if a.label == 'insects'], [1])
+      self.assertEqual(sorted(a.query_label or '' for a in anns if a.label == 'crocuta_crocuta'),
+                       ['', 'crocuta_crocuta', 'panthera_leo'])
+    self.assertEqual(self.client.get('/api/labels/clear/options').json()['backups'], [])
+
+  def test_clear_filters_and_whole_reviews(self):
+    self._two_reviews()
+    p = lambda **kw: self.client.post('/api/labels/clear/preview', json=kw).json()
+    self.assertEqual(p(labels=['crocuta_crocuta'], annotators=['b'])['n_rows'], 1)
+    self.assertEqual(p(labels=['crocuta_crocuta'], answers=['yes'])['n_rows'], 2)
+    whole = p(labels=['crocuta_crocuta'], annotators=['amina'], with_segments=True)
+    self.assertEqual(whole['n_rows'], 4)
+    self.assertEqual(sorted(whole['other_classes_also_cleared']), ['Insects (crickets / cicadas)', 'Lion'])
+    self.assertEqual(whole['confirm_phrase'], 'DELETE')
+    self.assertEqual(p()['confirm_phrase'], 'DELETE ALL')
+
+  def test_remove_from_species_list(self):
+    self._two_reviews()
+    used = self.client.post('/api/labels/remove', json={'label': 'crocuta_crocuta'})
+    self.assertEqual(used.status_code, 400)
+    self.assertIn('used by 3 labels', used.json()['detail'])
+    ok = self.client.post('/api/labels/remove', json={'label': 'bostrychia_hagedash'})
+    self.assertEqual(ok.status_code, 200, ok.text)
+    self.assertEqual(self.client.get('/api/labels/search?q=hadada').json(), [])
 
   def test_full_review_round_trip(self):
     self.open_and_migrate()

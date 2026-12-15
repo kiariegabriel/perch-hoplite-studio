@@ -22,6 +22,7 @@ from hoplite_studio import __version__
 from hoplite_studio import agile
 from hoplite_studio import audio
 from hoplite_studio import jobs as jobs_lib
+from hoplite_studio import label_admin
 from hoplite_studio import labels as labels_lib
 from hoplite_studio import labels_export
 from hoplite_studio import queues
@@ -95,6 +96,8 @@ class Studio:
       self.db_dir = db_dir
       self.model = agile.ModelHolder()  # a new DB may use a different model
       self.window_s = _window_length(self.db)
+      if schema.needs_upgrade(self.db):
+        schema.migrate(self.db)   # e.g. v1 -> v2 adds the query_label column
       self.ready = schema.is_studio_db(self.db)
       if self.ready:
         self._load_labels()
@@ -233,6 +236,18 @@ class NewSoundIn(pydantic.BaseModel):
   aliases: str = ''
 
 
+class ClearIn(pydantic.BaseModel):
+  labels: list[str] | None = None
+  annotators: list[str] | None = None
+  answers: list[str] | None = None
+  with_segments: bool = False
+  expected_rows: int = -1
+  confirm: str = ''
+
+  def selection(self) -> label_admin.Selection:
+    return label_admin.Selection(self.labels, self.annotators, self.answers, self.with_segments)
+
+
 class QueueIn(pydantic.BaseModel):
   source: Literal['existing_labels', 'random']
   label: str | None = None
@@ -271,6 +286,7 @@ class ReviewIn(pydantic.BaseModel):
   exhaustive: bool = False
   note: str | None = None
   context_s: float = 0.0
+  query_label: str | None = None  # set when saving from an Agile-modelling search
 
 
 def wav_response(request: fastapi.Request | None, data: bytes,
@@ -470,6 +486,63 @@ def create_app(db_path: str | None = None,
     return {**_plan_json(plan, problems), 'applied': apply,
             'label_list_size': len(studio.labels)}
 
+  # -- clearing labels / removing list entries --
+
+  @app.get('/api/labels/clear/options')
+  def clear_options():
+    db = studio.require_db()
+    with studio.lock:
+      c = db._get_cursor()  # pylint: disable=protected-access
+      c.execute('SELECT provenance, COUNT(*) FROM annotations GROUP BY provenance ORDER BY provenance')
+      annotators = [{'name': a, 'total': n} for a, n in c.fetchall()]
+      counts = db.count_each_label()
+    classes = sorted(({'label': l, 'display_name': studio.display(l), 'total': n}
+                      for l, n in counts.items() if n), key=lambda d: d['display_name'].lower())
+    return {'classes': classes, 'annotators': annotators,
+            'backups': label_admin.list_backups(studio.db_dir)}
+
+  @app.post('/api/labels/clear/preview')
+  def clear_preview(body: ClearIn):
+    db = studio.require_db()
+    with studio.lock:
+      return label_admin.preview(db, body.selection(), studio.display)
+
+  @app.post('/api/labels/clear')
+  def clear_labels(body: ClearIn):
+    db = studio.require_db()
+    with studio.lock:
+      try:
+        return label_admin.clear(db, studio.db_dir, body.selection(), studio.display,
+                                 body.expected_rows, body.confirm)
+      except label_admin.ClearError as e:
+        raise UserError(str(e)) from None
+
+  @app.post('/api/labels/clear/undo')
+  def undo_clear(body: dict[str, str]):
+    db = studio.require_db()
+    with studio.lock:
+      try:
+        n = label_admin.undo(db, studio.db_dir, body.get('file', ''))
+      except label_admin.ClearError as e:
+        raise UserError(str(e)) from None
+    return {'restored': n, 'backups': label_admin.list_backups(studio.db_dir)}
+
+  @app.post('/api/labels/remove')
+  def remove_from_list(body: dict[str, str]):
+    """Removes an entry from the species list; refused while labels use it."""
+    db = studio.require_db()
+    label = body.get('label', '')
+    with studio.lock:
+      studio.refresh_labels()
+      if label not in studio.labels:
+        raise UserError('That entry is not in the species list.')
+      n = db.count_each_label().get(label, 0)
+      if n:
+        raise UserError(f'"{studio.display(label)}" is used by {n} labels. Clear those labels '
+                        'first if you really want to remove it.')
+      studio.save_labels(lambda lst: lst.remove(label))
+    return {'label_list_size': len(studio.labels)}
+
   @app.get('/api/labels/template')
   def label_template():
     text = ('label,display_name,category,scientific_name,aliases\n'
@@ -552,6 +625,7 @@ def create_app(db_path: str | None = None,
         exhaustive=body.exhaustive,
         note=body.note,
         context_s=min(max(body.context_s, 0.0), MAX_CONTEXT_S),
+        query_label=body.query_label or None,
     )
     with studio.lock:
       seg_id = reviews.save_segment_review(db, review,

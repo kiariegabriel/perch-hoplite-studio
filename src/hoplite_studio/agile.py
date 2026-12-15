@@ -327,7 +327,7 @@ def labelled_segments(db: Any, label: str, annotator: str) -> set[tuple]:
 def set_target_answer(db: Any, recording_id: int, segment: tuple[float, float],
                       annotator: str, label: str, label_type: LabelType,
                       allowed_labels: set[str] | None = None,
-                      display=None) -> str:
+                      display=None, query_label: str | None = None) -> str:
   """Grid-view Yes/No/Unsure: changes ONLY the answer for `label`, keeping this
   annotator's call times for it (if still a yes/unsure), other species,
   notes and the exhaustive flag for the segment."""
@@ -356,5 +356,5 @@ def set_target_answer(db: Any, recording_id: int, segment: tuple[float, float],
   return reviews.save_segment_review(
       db, reviews.SegmentReview(recording_id, (seg[0], seg[1]), me, entries,
                                 exhaustive=exhaustive, note=seg_note,
-                                context_s=2.0),
+                                context_s=2.0, query_label=query_label),
       allowed_labels=allowed_labels, display=display)

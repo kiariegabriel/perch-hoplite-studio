@@ -272,7 +272,7 @@ def register(app: fastapi.FastAPI, studio: Any, user_error: type[Exception]) -> 
       agile.set_target_answer(db, body.recording_id, (body.start_s, body.end_s),
                               body.annotator, body.label, _TYPE[body.answer],
                               allowed_labels=studio.labels.labels,
-                              display=studio.display)
+                              display=studio.display, query_label=body.label)
     return {'ok': True}
 
   # -- training ---------------------------------------------------------------

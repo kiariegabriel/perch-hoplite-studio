@@ -25,6 +25,11 @@ Studio columns:
   note             Free text about this sound.
   segment_note     Free text about the whole segment (same on every row).
   annotated_at     ISO-8601 timestamp of the save.
+  query_label      (v2) The label being searched for when the row was saved
+                   from an Agile-modelling search (e.g. a Lion row added while
+                   reviewing hyena search results has query_label
+                   'crocuta_crocuta'). NULL for reviews not made from a
+                   search, and for rows saved before v2 (unknown).
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ from typing import Any
 
 from ml_collections import config_dict
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA_METADATA_KEY = 'studio_schema'
 
 EXTENT_CALL = 'call'
@@ -52,6 +57,7 @@ ANNOTATION_COLUMNS: tuple[tuple[str, type], ...] = (
     ('note', str),
     ('segment_note', str),
     ('annotated_at', str),
+    ('query_label', str),
 )
 
 
@@ -88,6 +94,13 @@ def is_studio_db(db: Any) -> bool:
     return False
   have = set(db.get_extra_table_columns().get('annotations', {}))
   return all(name in have for name, _ in ANNOTATION_COLUMNS)
+
+
+def needs_upgrade(db: Any) -> bool:
+  """True for a database prepared by an older Studio: it is upgraded silently
+  on open (only new, empty columns are added)."""
+  v = get_schema_version(db)
+  return v is not None and v < SCHEMA_VERSION
 
 
 def migrate(db: Any, commit: bool = True) -> MigrationReport:

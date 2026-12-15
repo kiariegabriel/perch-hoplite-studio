@@ -48,6 +48,7 @@ class SegmentReview:
   exhaustive: bool = False
   note: str | None = None  # segment-level note, stored on every row as segment_note
   context_s: float = 0.0  # how far times may extend beyond the segment
+  query_label: str | None = None  # what was being searched for, if from a search
 
 
 def _validate(review: SegmentReview, allowed_labels: set[str] | None,
@@ -116,6 +117,10 @@ def save_segment_review(
   annotator = review.annotator.strip()
   segment_id = uuid.uuid4().hex
   now = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+  query_label = review.query_label
+  if query_label is None:
+    # Re-editing outside a search (e.g. Review tab) keeps the original search.
+    query_label = _previous_query_label(db, review.recording_id, seg, annotator)
   try:
     # Editing a review = replace this annotator's rows for this segment.
     delete_segment_review(db, review.recording_id, seg, annotator, commit=False)
@@ -140,6 +145,7 @@ def save_segment_review(
           note=(e.note or '').strip() or None,
           segment_note=(review.note or '').strip() or None,
           annotated_at=now,
+          query_label=query_label or None,
       )
   except Exception:
     db.rollback()  # all-or-nothing: keep the previous review intact
@@ -147,6 +153,17 @@ def save_segment_review(
   if commit:
     db.commit()
   return segment_id
+
+
+def _previous_query_label(db: Any, recording_id: int, seg: list[float],
+                          annotator: str) -> str | None:
+  cursor = db._get_cursor()  # pylint: disable=protected-access
+  cursor.execute(
+      'SELECT query_label FROM annotations WHERE recording_id = ? AND provenance = ? '
+      'AND segment_offsets = ? AND query_label IS NOT NULL LIMIT 1',
+      (recording_id, annotator, sqlite_usearch_impl.adapt_float_list(list(seg))))
+  row = cursor.fetchone()
+  return row[0] if row else None
 
 
 def delete_segment_review(

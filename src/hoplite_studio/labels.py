@@ -250,6 +250,10 @@ class LabelList:
                     ';'.join(e.aliases)])
     os.replace(tmp, path)
 
+  def remove(self, label: str) -> None:
+    self.entries = [e for e in self.entries if e.label != label]
+    self._by_label.pop(label, None)
+
   def replace_entry(self, entry: LabelEntry) -> None:
     """Swaps in a new version of an entry with the same label (e.g. more aliases)."""
     i = next(i for i, e in enumerate(self.entries) if e.label == entry.label)

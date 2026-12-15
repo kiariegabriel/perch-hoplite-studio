@@ -165,3 +165,24 @@ class SegmentReviewTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class UpgradeTest(unittest.TestCase):
+
+  def test_v1_database_is_upgraded_on_open(self):
+    from ml_collections import config_dict
+    from hoplite_studio import server
+    with tempfile.TemporaryDirectory() as d:
+      db = make_legacy_db(d)[0]
+      schema.migrate(db)
+      meta = config_dict.ConfigDict()
+      meta.version = 1            # as left by Studio before query_label existed
+      db.insert_metadata(schema.SCHEMA_METADATA_KEY, meta)
+      db.commit()
+      self.assertTrue(schema.needs_upgrade(db))
+      db.db.close()
+      st = server.Studio()
+      st.open(d)
+      self.assertTrue(st.ready)
+      self.assertEqual(schema.get_schema_version(st.db), schema.SCHEMA_VERSION)
+      st.close()
