@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
 </head>
 <body>
+<div class="top-sticky">
 <header class="topbar">
   <div class="brand">Perch Hoplite Studio</div>
   <nav class="tabs" role="tablist">
@@ -21,19 +22,39 @@
   </label>
 </header>
 
+<!-- Database toolbar: the open database and what you can do with it. -->
+<div id="db-toolbar" class="db-toolbar" hidden>
+  <div class="dbt-db">
+    <button id="dbt-menu-btn" class="dbt-name" aria-haspopup="menu" aria-expanded="false">
+      🗄 <strong id="db-summary-name"></strong> <span class="caret">▾</span></button>
+    <div id="dbt-menu" class="dbt-menu" role="menu" hidden>
+      <div class="dbt-label">This database</div>
+      <div id="dbt-path" class="mono small dbt-path"></div>
+      <button id="dbt-copy" role="menuitem">📋 Copy folder path</button>
+      <button id="dbt-details" role="menuitem">⚙ Details &amp; audio folder…</button>
+      <div class="dbt-label">Recent databases</div>
+      <div id="dbt-recent"></div>
+      <hr>
+      <button id="dbt-open-other" role="menuitem">📂 Open another database…</button>
+    </div>
+  </div>
+  <span id="db-summary-stats" class="dbt-stats"></span>
+  <span class="dbt-actions">
+    <button id="db-species" class="tool" title="See the sounds annotators can pick, add new ones, or load a list from a file">📋 Species list <span id="dbt-species-n" class="count"></span></button>
+    <a id="db-export" class="tool" href="/api/labels/export" title="Download every label in this database as a spreadsheet (CSV)">⬇ Export labels</a>
+    <button id="db-clear" class="tool danger-outline" title="Delete labels in bulk (a backup is kept, and it can be undone)">🗑 Clear labels</button>
+  </span>
+  <button id="dbt-collapse" class="dbt-collapse" title="Minimise this bar" aria-label="Minimise the database bar">▴</button>
+</div>
+</div><!-- /top-sticky -->
+
 <main>
   <!-- ================== DATABASE (shared by all tabs) ================== -->
   <section id="db-section">
     <div class="card" id="db-card">
-      <div id="db-summary" class="db-summary" hidden>
-        <span>Database: <strong id="db-summary-name"></strong></span>
-        <span id="db-summary-stats" class="hint"></span>
-        <button id="db-species" class="link" title="Add sounds, or load a species list from a file">Species list</button>
-        <button id="db-clear" class="link" title="Delete labels in bulk (a backup is kept, and it can be undone)">Clear labels</button>
-        <a id="db-export" class="link" href="/api/labels/export" title="Download every label in this database as a spreadsheet (CSV)">⬇ Labels (CSV)</a>
-        <button id="db-change" class="link">Change</button>
-      </div>
       <div id="db-full">
+      <div class="row" id="db-full-close-row" hidden><span class="grow"></span>
+        <button id="db-full-close" class="link">✕ Close</button></div>
       <h2>Database</h2>
       <p class="hint">The folder that contains <code>hoplite.sqlite</code> (made by the embedding step).</p>
       <div class="row">

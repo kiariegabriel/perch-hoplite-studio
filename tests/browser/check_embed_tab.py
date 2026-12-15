@@ -60,7 +60,7 @@ with sync_playwright() as p:
   log('label tab shows prepare box:', page.is_visible('#migrate'))
   page.click('#migrate')
   page.wait_for_selector('#queue-card:not([hidden])', timeout=60000)
-  log('DB summary:', page.inner_text('#db-summary').replace('\n', ' '))
+  log('DB summary:', page.inner_text('#db-toolbar').replace('\n', ' '))
   page.check('input[name=source][value=random]'); page.fill('#q-n', '5'); page.click('#start')
   page.wait_for_function("document.getElementById('audio').src.startsWith('blob:')", timeout=60000)
   log('labelling new DB:', page.inner_text('#seg-count'), '|', page.inner_text('#seg-where'))

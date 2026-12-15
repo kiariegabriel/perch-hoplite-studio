@@ -129,9 +129,17 @@ project adds its own:
 The file can also be edited in Excel; Studio notices the change. Annotators
 search by common name, scientific name or other names.
 
+## Database toolbar
+
+Under the green header, a toolbar shows the open database (click its name
+for the folder path, recent databases, "Open another database…" and the
+audio-folder settings), its size, and **📋 Species list**, **⬇ Export
+labels** and **🗑 Clear labels**. It stays at the top while scrolling; ▴
+minimises it to just the database name (remembered by the browser).
+
 ## Clearing labels
 
-**Clear labels** in the database bar deletes labels in bulk, filtered by
+**🗑 Clear labels** in the database toolbar deletes labels in bulk, filtered by
 class, annotator and answer (yes/no/unsure). Clearing a class removes every
 label of that class, whether it was the search target or noted as another
 sound, and leaves the other classes alone. An option also removes the other

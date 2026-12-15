@@ -92,18 +92,86 @@ annotatorInput.addEventListener('input', () => {
 
 // ============================================================== SETUP VIEW ==
 
+// ------------------------------------------------- database toolbar --
+
+const RECENT_KEY = 'hs.recentDbs';
+const recentDbs = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch (_) { return []; } };
+function rememberDb(path) {
+  localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recentDbs().filter((p) => p !== path)].slice(0, 6)));
+}
+const dbName = (path) => path.split('/').filter(Boolean).pop();
+
 function setDbSummary(s) {
   const ready = !!(s.db_path && s.studio_ready);
-  $('db-summary').hidden = !ready;
-  $('db-full').hidden = ready;
+  $('db-toolbar').hidden = !ready;
+  // The full "open a database" card is only needed when none is ready,
+  // or when asked for from the database menu.
+  $('db-card').hidden = ready;
+  $('db-full').hidden = false;
+  $('db-full-close-row').hidden = !ready;
   if (!ready) return;
-  $('db-summary-name').textContent = s.db_path.split('/').filter(Boolean).pop();
-  $('db-summary-name').title = s.db_path;
+  rememberDb(s.db_path);
+  $('db-summary-name').textContent = dbName(s.db_path);
+  $('dbt-menu-btn').title = s.db_path;
+  $('dbt-path').textContent = s.db_path;
   $('db-summary-stats').textContent =
     `${s.n_recordings.toLocaleString()} recordings · ${s.n_windows.toLocaleString()} segments · ` +
-    `${s.db_labels.length} labels in use · species list ${s.label_list_size}`;
+    `${s.db_labels.length} labels in use`;
+  $('dbt-species-n').textContent = s.label_list_size;
 }
-$('db-change').addEventListener('click', () => { $('db-summary').hidden = true; $('db-full').hidden = false; });
+
+function setToolbarCollapsed(on) {
+  $('db-toolbar').classList.toggle('collapsed', on);
+  $('dbt-collapse').textContent = on ? '▾' : '▴';
+  $('dbt-collapse').title = on ? 'Show the database bar' : 'Minimise this bar';
+  localStorage.setItem('hs.toolbarCollapsed', on ? '1' : '');
+}
+setToolbarCollapsed(!!localStorage.getItem('hs.toolbarCollapsed'));
+$('dbt-collapse').addEventListener('click', () => setToolbarCollapsed(!$('db-toolbar').classList.contains('collapsed')));
+
+function closeDbMenu() { $('dbt-menu').hidden = true; $('dbt-menu-btn').setAttribute('aria-expanded', 'false'); }
+$('dbt-menu-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!$('dbt-menu').hidden) { closeDbMenu(); return; }
+  const current = state.status && state.status.db_path;
+  const others = recentDbs().filter((p) => p !== current).slice(0, 5);
+  $('dbt-recent').replaceChildren(...(others.length ? others.map((p) => el('button', {
+    class: 'recent', role: 'menuitem', title: p, text: `🗄 ${dbName(p)}`,
+    onclick: () => { closeDbMenu(); openDbPath(p); } }))
+    : [el('div', { class: 'hint small', style: 'padding:2px 8px', text: 'None yet' })]));
+  $('dbt-menu').hidden = false;
+  $('dbt-menu-btn').setAttribute('aria-expanded', 'true');
+});
+document.addEventListener('click', (e) => { if (!$('dbt-menu').hidden && !$('dbt-menu').contains(e.target)) closeDbMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDbMenu(); });
+$('dbt-copy').addEventListener('click', async () => {
+  const path = state.status.db_path;
+  try { await navigator.clipboard.writeText(path); $('dbt-copy').textContent = '✓ Copied'; }
+  catch (_) { prompt('Folder path:', path); }
+  setTimeout(() => { $('dbt-copy').textContent = '📋 Copy folder path'; }, 1500);
+});
+$('dbt-details').addEventListener('click', () => {
+  closeDbMenu();
+  $('db-card').hidden = false;
+  $('db-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+$('db-full-close').addEventListener('click', () => { $('db-card').hidden = true; });
+$('dbt-open-other').addEventListener('click', () => {
+  closeDbMenu();
+  // Straight to the folder browser; choosing a folder opens it.
+  openFolderBrowser('db-path', 'Choose a database folder', { start: state.status.db_path });
+  openAfterBrowse = true;
+});
+let openAfterBrowse = false;
+$('fs-cancel').addEventListener('click', () => { openAfterBrowse = false; });
+$('db-path').addEventListener('change', () => {
+  if (openAfterBrowse) { openAfterBrowse = false; $('open-db').click(); }
+});
+
+async function openDbPath(path) {
+  $('db-path').value = path;
+  $('open-db').click();
+}
 
 async function refreshStatus(status) {
   state.status = status || await (await api('/api/status')).json();
@@ -167,7 +235,7 @@ $('open-db').addEventListener('click', async () => {
   showMsg($('db-status'), 'Opening…');
   try {
     await refreshStatus(await (await api('/api/open', { method: 'POST', body: { path } })).json());
-  } catch (e) { showMsg($('db-status'), e.message, 'error'); }
+  } catch (e) { $('db-card').hidden = false; showMsg($('db-status'), e.message, 'error'); }
 });
 $('db-path').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('open-db').click(); });
 
