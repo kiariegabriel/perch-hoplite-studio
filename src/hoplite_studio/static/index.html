@@ -139,13 +139,8 @@
     </div>
 
     <div class="card player">
-      <div class="row wrap">
-        <button id="play" class="primary play" title="Space">▶ Play</button>
-        <label class="check"><input type="checkbox" id="loop"> Loop</label>
-        <label>Speed
-          <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option></select></label>
-        <label class="check" title="Makes quiet recordings louder"><input type="checkbox" id="boost" checked> Boost volume</label>
-        <label class="check" title="Hear what happens just before and after the segment"><input type="checkbox" id="context"> Hear 1 s before/after</label>
+      <!-- View settings (set once per session): small, above the display. -->
+      <div class="row wrap view-row">
         <label class="check"><input type="checkbox" id="show-spec" checked> Show spectrogram</label>
         <span id="spec-opts" class="spec-opts" hidden>
           <label>up to <select id="spec-max">
@@ -153,8 +148,6 @@
             <option value="8000">8 kHz</option><option value="4000">4 kHz</option>
             <option value="2000">2 kHz</option></select></label>
         </span>
-        <span class="grow"></span>
-        <span class="clock"><span id="clock">0.00</span> s</span>
       </div>
       <div id="viz" class="viz" title="Click to jump to a time">
         <div id="spec-wrap" class="spec-wrap" hidden>
@@ -165,6 +158,16 @@
         <div id="bar" class="bar"></div>
         <div id="marks"></div>
         <div id="playhead" class="playhead"></div>
+      </div>
+      <!-- Playback (used for every segment): right under the display, next to the answers. -->
+      <div class="row wrap play-row">
+        <button id="play" class="primary play" title="Space">▶ Play</button>
+        <span class="clock"><span id="clock">0.00</span> s</span>
+        <label class="check"><input type="checkbox" id="loop"> Loop</label>
+        <label>Speed
+          <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option></select></label>
+        <label class="check" title="Makes quiet recordings louder"><input type="checkbox" id="boost" checked> Boost volume</label>
+        <label class="check" title="Hear what happens just before and after the segment"><input type="checkbox" id="context"> Hear 1 s before/after</label>
       </div>
       <div id="audio-msg" class="msg"></div>
     </div>

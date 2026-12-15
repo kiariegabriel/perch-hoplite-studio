@@ -307,3 +307,8 @@ button.danger:disabled { opacity: 0.45; }
 .db-toolbar.collapsed { padding: 2px 16px; gap: 8px; }
 .db-toolbar.collapsed .dbt-stats, .db-toolbar.collapsed .dbt-actions { display: none; }
 .db-toolbar.collapsed .dbt-name { padding: 1px 8px; font-size: 0.85rem; }
+
+/* ---- review player: view settings above, playback below the display ---- */
+.player .view-row { justify-content: flex-end; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+.player .play-row { margin-top: 8px; gap: 16px; }
+.player .play-row .clock { min-width: 4.5em; font-variant-numeric: tabular-nums; }
