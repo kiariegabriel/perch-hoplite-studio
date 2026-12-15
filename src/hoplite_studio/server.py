@@ -134,6 +134,19 @@ class Studio:
     except labels_lib.LabelListError as e:
       self.labels_error = f'The species list file has a problem, so the previous list is still used: {e}'
 
+  def save_labels(self, change) -> None:
+    """Applies `change(self.labels)` and writes studio_labels.csv. Call with
+    the lock held. Refuses while the file on disk has an unfixed problem, so
+    a hand edit in progress is never overwritten."""
+    self.refresh_labels()
+    if getattr(self, 'labels_error', None):
+      raise UserError(self.labels_error + ' Fix the file first, then try again.', 409)
+    new = labels_lib.LabelList(self.labels.entries)
+    change(new)
+    new.to_csv(self.db_dir / labels_lib.DB_LABELS_FILENAME)
+    self.labels = new
+    self._labels_mtime = self._labels_file_mtime()
+
   def migrate(self) -> schema.MigrationReport:
     db = self.require_db(studio=False)
     with self.lock:
@@ -210,6 +223,14 @@ class OpenIn(pydantic.BaseModel):
 
 class SettingsIn(pydantic.BaseModel):
   audio_root: str | None = None
+
+
+class NewSoundIn(pydantic.BaseModel):
+  kind: Literal['species', 'other'] = 'species'
+  common_name: str = ''
+  scientific_name: str = ''
+  category: str = ''
+  aliases: str = ''
 
 
 class QueueIn(pydantic.BaseModel):
@@ -382,6 +403,81 @@ def create_app(db_path: str | None = None,
   def search_labels(q: str = '', limit: int = 12):
     studio.require_db()
     return [e.to_json() for e in studio.labels.search(q, limit=min(limit, 50))]
+
+  @app.get('/api/labels/guidelines')
+  def label_guidelines():
+    return {'guidelines': list(labels_lib.GUIDELINES), 'categories': list(labels_lib.CATEGORIES)}
+
+  def _checked(body: 'NewSoundIn') -> dict[str, Any]:
+    return labels_lib.check_new_entry(studio.labels, body.kind, body.common_name,
+                                      body.scientific_name, body.category, body.aliases)
+
+  @app.post('/api/labels/check')
+  def check_label(body: NewSoundIn):
+    """Live feedback for the "Add a new sound" form (nothing is saved)."""
+    studio.require_db()
+    with studio.lock:
+      studio.refresh_labels()
+      r = _checked(body)
+    return {'label': r['label'], 'ok': r['entry'] is not None, 'errors': r['errors'],
+            'similar': r['similar']}
+
+  @app.post('/api/labels/add')
+  def add_label(body: NewSoundIn):
+    studio.require_db()
+    with studio.lock:
+      studio.refresh_labels()
+      r = _checked(body)
+      if r['entry'] is None:
+        raise UserError(' '.join(r['errors']) or 'This sound cannot be added.')
+      studio.save_labels(lambda lst: lst.add(r['entry']))
+    return {'entry': r['entry'].to_json(), 'label_list_size': len(studio.labels)}
+
+  def _import_plan(data: bytes, filename: str, builtin: str):
+    if builtin == 'example_kenya':
+      entries, problems = labels_lib.LabelList.example_kenya().entries, []
+    elif builtin:
+      raise UserError(f'Unknown built-in list "{builtin}".')
+    else:
+      if not data:
+        raise UserError('Choose a file first.')
+      if len(data) > 5_000_000:
+        raise UserError('That file is too big for a species list (over 5 MB).')
+      entries, problems = labels_lib.parse_list_file(data, filename)
+    return labels_lib.plan_merge(studio.labels, entries), problems
+
+  def _plan_json(plan, problems):
+    sample = lambda es: [e.to_json() for e in es[:200]]
+    return {'add': sample(plan['add']), 'n_add': len(plan['add']),
+            'update': sample(plan['update']), 'n_update': len(plan['update']),
+            'n_same': len(plan['same']),
+            'skipped': [{**e.to_json(), 'reason': why} for e, why in plan['skipped'][:200]],
+            'n_skipped': len(plan['skipped']), 'problems': problems[:200],
+            'n_problems': len(problems)}
+
+  @app.post('/api/labels/import')
+  async def import_labels(request: fastapi.Request, filename: str = '', builtin: str = '',
+                          apply: bool = False):
+    """Loads a species list (Studio/other CSV or BirdNET labels .txt) into the
+    open database's list. Adds only: nothing is removed. apply=false previews."""
+    studio.require_db()
+    data = await request.body()
+    with studio.lock:
+      studio.refresh_labels()
+      plan, problems = _import_plan(data, filename, builtin)
+      if apply:
+        studio.save_labels(lambda lst: labels_lib.apply_merge(lst, plan))
+    return {**_plan_json(plan, problems), 'applied': apply,
+            'label_list_size': len(studio.labels)}
+
+  @app.get('/api/labels/template')
+  def label_template():
+    text = ('label,display_name,category,scientific_name,aliases\n'
+            ',Spotted Hyena,biophony,Crocuta crocuta,fisi;hyaena\n'
+            ',Lion,biophony,Panthera leo,simba\n'
+            'generator_hum,Generator hum,anthropophony,,generator;hum\n')
+    return responses.Response('\ufeff' + text, media_type='text/csv; charset=utf-8',
+                              headers={'Content-Disposition': 'attachment; filename="species_list_template.csv"'})
 
   # -- queues --
 

@@ -114,13 +114,66 @@ class ServerTest(unittest.TestCase):
     self.assertEqual(self.client.get('/api/labels/search?q=zzhyrax').json()[0]['label'], 'procavia_capensis')
     self.assertIn('species list file has a problem', self.client.get('/api/status').json()['labels_error'])
 
-  def test_new_databases_include_lion_hyena_elephant(self):
+  def test_example_list_includes_lion_hyena_elephant(self):
     self.open_and_migrate()
+    self.load_example_list()
     for q, name in (('simba', 'Lion'), ('Crocuta', 'Spotted Hyena'), ('tembo', 'African Savanna Elephant')):
       self.assertEqual(self.client.get(f'/api/labels/search?q={q}').json()[0]['display_name'], name)
 
+  def load_example_list(self):
+    r = self.client.post('/api/labels/import?builtin=example_kenya&apply=true')
+    self.assertEqual(r.status_code, 200, r.text)
+    return r.json()
+
+  def test_new_database_has_sound_classes_only(self):
+    self.open_and_migrate()
+    self.assertEqual(self.client.get('/api/labels/search?q=hadada').json(), [])
+    self.assertEqual(self.client.get('/api/labels/search?q=silence').json()[0]['label'], 'silence')
+
+  def test_add_a_new_sound(self):
+    self.open_and_migrate()
+    body = {'kind': 'species', 'common_name': 'Spotted Hyena', 'scientific_name': 'crocuta crocuta',
+            'aliases': 'fisi'}
+    chk = self.client.post('/api/labels/check', json=body).json()
+    self.assertEqual((chk['ok'], chk['label']), (True, 'crocuta_crocuta'))
+    r = self.client.post('/api/labels/add', json=body)
+    self.assertEqual(r.status_code, 200, r.text)
+    self.assertEqual(self.client.get('/api/labels/search?q=fisi').json()[0]['label'], 'crocuta_crocuta')
+    self.assertIn('Crocuta crocuta', (self.db_dir / 'studio_labels.csv').read_text())
+    again = self.client.post('/api/labels/add', json={**body, 'common_name': 'Spotted Hyaena'})
+    self.assertEqual(again.status_code, 400)
+    self.assertIn('Already in the list', again.json()['detail'])
+    # A new species can be used straight away.
+    ok = self.client.post('/api/review', json={'recording_id': self.recs[1], 'start_s': 0, 'end_s': 5,
+                                                'annotator': 'a', 'others': [{'label': 'crocuta_crocuta'}]})
+    self.assertEqual(ok.status_code, 200, ok.text)
+
+  def test_import_preview_then_apply(self):
+    self.open_and_migrate()
+    data = 'Panthera leo_Lion\nCrocuta crocuta_Spotted Hyena\nnot a label line\n'.encode()
+    pre = self.client.post('/api/labels/import?filename=Labels.txt', content=data).json()
+    self.assertEqual((pre['n_add'], pre['n_problems'], pre['applied']), (2, 1, False))
+    self.assertEqual(self.client.get('/api/labels/search?q=lion').json(), [])   # preview saves nothing
+    done = self.client.post('/api/labels/import?filename=Labels.txt&apply=true', content=data).json()
+    self.assertTrue(done['applied'])
+    self.assertEqual(self.client.get('/api/labels/search?q=lion').json()[0]['label'], 'panthera_leo')
+    again = self.client.post('/api/labels/import?filename=Labels.txt', content=data).json()
+    self.assertEqual((again['n_add'], again['n_same']), (0, 2))
+    self.assertEqual(self.client.get('/api/labels/template').status_code, 200)
+
+  def test_list_not_overwritten_while_file_is_broken(self):
+    self.open_and_migrate()
+    path = self.db_dir / 'studio_labels.csv'
+    with open(path, 'a') as f:
+      f.write('Bad Label,Bad,other,,\n')
+    os.utime(path, (time.time() + 5, time.time() + 5))
+    r = self.client.post('/api/labels/add', json={'kind': 'other', 'common_name': 'Generator hum'})
+    self.assertEqual(r.status_code, 409)
+    self.assertIn('Bad Label', path.read_text())
+
   def test_label_search(self):
     self.open_and_migrate()
+    self.load_example_list()
     r = self.client.get('/api/labels/search?q=hadada').json()
     self.assertEqual(r[0]['display_name'], 'Hadada Ibis')
     self.assertEqual(r[0]['label'], 'bostrychia_hagedash')
@@ -248,6 +301,7 @@ class ServerTest(unittest.TestCase):
 
   def test_full_review_round_trip(self):
     self.open_and_migrate()
+    self.load_example_list()
     r = self.save(self.recs[1], 0.0, 5.0,
                   target={'label': 'ant_stridulation_type_1', 'answer': 'yes',
                           'calls': [{'start': 1.2, 'end': 2.9}, {'start': 3.5, 'end': 4.0}]},

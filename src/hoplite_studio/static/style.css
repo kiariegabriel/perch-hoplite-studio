@@ -249,3 +249,16 @@ main:has(#tab-agile:not([hidden])) { max-width: 1400px; }
 .upload-link { display: inline; cursor: pointer; }
 .upload-link .link { color: var(--accent); text-decoration: underline; }
 .fs-list li.file { color: var(--ink); }
+
+/* ---- species list: add a sound / load a list ---- */
+.modal-box.narrow { width: min(620px, 94vw); overflow-y: auto; }
+.form-grid { display: grid; grid-template-columns: 150px 1fr; gap: 8px 12px; align-items: center; margin: 10px 0; }
+.choice-inline { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
+.similar { list-style: none; padding: 0; margin: 4px 0 8px; border: 1px solid #f0d9a8; background: #fffaf0; border-radius: 6px; }
+.similar li { padding: 5px 10px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.similar .sci { color: var(--muted); }
+.similar button { margin-left: auto; }
+.suggestions li.add-new { color: var(--accent); border-top: 1px solid var(--line); font-weight: 600; }
+.list-preview { overflow-y: auto; max-height: 46vh; }
+.list-preview ul { margin: 4px 0 10px; padding-left: 20px; columns: 2; font-size: 0.9rem; }
+.list-preview li { break-inside: avoid; }

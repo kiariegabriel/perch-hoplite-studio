@@ -497,6 +497,7 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
   const node = el('div', { class: 'combo' }, input, list);
 
   const close = () => { list.hidden = true; hl = -1; };
+  const addNew = () => { close(); openAddSound(input.value.trim(), (entry) => pick(entry)); };
   const pick = (r) => {
     chosen = r ? { label: r.label, display_name: r.display_name } : null;
     input.value = r ? r.display_name : '';
@@ -507,7 +508,7 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
   const render = () => {
     list.replaceChildren();
     if (!results.length) {
-      list.append(el('li', { class: 'none', text: 'No match. Check the spelling, or ask for it to be added to the species list.' }));
+      list.append(el('li', { class: 'none', text: 'Not in the species list. Check the spelling, or add it:' }));
     }
     results.forEach((r, i) => {
       const li = el('li', { class: i === hl ? 'hl' : '', role: 'option' },
@@ -517,6 +518,12 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
       li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(r); });
       list.append(li);
     });
+    const typed = input.value.trim();
+    if (typed && typeof openAddSound === 'function') {
+      const add = el('li', { class: 'add-new', text: `＋ Add “${typed}” as a new sound…` });
+      add.addEventListener('mousedown', (e) => { e.preventDefault(); addNew(); });
+      list.append(add);
+    }
     list.hidden = false;
   };
   // Fetches suggestions for the CURRENT text. Responses for older text are
@@ -553,6 +560,7 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
       picking = (async () => {
         if (resultsFor !== input.value) await search();
         if (resultsFor === input.value && results.length) pick(results[Math.max(hl, 0)]);
+        else if (resultsFor === input.value && input.value.trim() && typeof openAddSound === 'function') addNew();
       })();
       await picking;
       picking = null;

@@ -104,12 +104,27 @@ TensorFlow only takes the GPU memory it needs (`TF_FORCE_GPU_ALLOW_GROWTH`).
 ## Species / sound list
 
 Each database has its own `studio_labels.csv` next to `hoplite.sqlite`
-(columns: `label, display_name, category, scientific_name, aliases`). It is
-created on first open from the sample species list plus the non-event labels
-(`src/hoplite_studio/data/`), plus any labels already used in that DB. Edit it
-in Excel; restart/reopen to pick up changes. Annotators search by common name
-and can only choose entries from the list. Species ids come from the
-scientific name (`Accipiter tachiro` -> `accipiter_tachiro`).
+(columns: `label, display_name, category, scientific_name, aliases`). A new
+database starts with the **sound classes only** (wind, rain, engine, silence,
+anthropophony, geophony, biophony, …; `src/hoplite_studio/data/non_event_labels.csv`)
+plus any labels already used in it. Species are region-specific, so each
+project adds its own:
+
+* **＋ Add a new sound**: at the bottom of any species search box. For an
+  animal the scientific name is required (it becomes the permanent id,
+  `Crocuta crocuta` -> `crocuta_crocuta`); exact duplicates are refused and
+  similar entries are suggested ("Use this"). Guidelines are in the form.
+* **Species list → Load a list from a file**: a CSV (`display_name` or
+  "common name", `scientific_name`, optional `category`, `aliases`; a template
+  is offered) or a BirdNET labels file (`Scientific name_Common Name` per
+  line). A preview shows what will change. Loading only adds: nothing is
+  removed or renamed; an entry with the same id or scientific name gains the
+  new names as search words.
+* **Load example list (Kenya)**: 164 Kenyan birds plus lion, spotted hyena and
+  African savanna elephant.
+
+The file can also be edited in Excel; Studio notices the change. Annotators
+search by common name, scientific name or other names.
 
 ## Prepare a database
 

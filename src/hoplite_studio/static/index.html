@@ -28,6 +28,7 @@
       <div id="db-summary" class="db-summary" hidden>
         <span>Database: <strong id="db-summary-name"></strong></span>
         <span id="db-summary-stats" class="hint"></span>
+        <button id="db-species" class="link" title="Add sounds, or load a species list from a file">Species list</button>
         <a id="db-export" class="link" href="/api/labels/export" title="Download every label in this database as a spreadsheet (CSV)">⬇ Labels (CSV)</a>
         <button id="db-change" class="link">Change</button>
       </div>
@@ -461,9 +462,62 @@
   </div>
 </div>
 
+<!-- Species list: load from a file -->
+<div id="list-modal" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="list-title">
+    <h3 id="list-title">Species list</h3>
+    <p class="hint">The sounds annotators can pick from in this database. <span id="list-info" class="mono small"></span></p>
+    <div class="row wrap">
+      <button id="list-add-sound">＋ Add a new sound</button>
+      <button id="list-file-btn">Load a list from a file…</button>
+      <input id="list-file" type="file" accept=".csv,.txt,text/csv,text/plain" hidden>
+      <button id="list-example" title="164 Kenyan birds plus Lion, Spotted Hyena and African Savanna Elephant">Load example list (Kenya)</button>
+      <a class="link" href="/api/labels/template">⬇ Template (CSV)</a>
+    </div>
+    <p class="hint small">Accepted files: a CSV with a <code>display_name</code> (or “common name”) column and a
+      <code>scientific_name</code> column, optionally <code>category</code> and <code>aliases</code>; or a BirdNET
+      labels file (.txt, one <code>Scientific name_Common Name</code> per line). Loading only <strong>adds</strong>:
+      nothing already in the list is removed or renamed. You will see what changes before anything is saved.</p>
+    <div id="list-preview" class="list-preview"></div>
+    <div class="row end"><button id="list-close">Close</button><button id="list-apply" class="primary" hidden>Add to list</button></div>
+  </div>
+</div>
+
+<!-- Add a new sound (opened from any species search box) -->
+<div id="sound-modal" class="modal" hidden>
+  <div class="modal-box narrow" role="dialog" aria-modal="true" aria-labelledby="sound-title">
+    <h3 id="sound-title">Add a new sound to the species list</h3>
+    <div class="row wrap">
+      <label class="choice-inline"><input type="radio" name="sound-kind" value="species" checked> Species (an animal)</label>
+      <label class="choice-inline"><input type="radio" name="sound-kind" value="other"> Other sound (wind, engine, …)</label>
+    </div>
+    <div class="form-grid">
+      <label for="sound-common">Common name</label>
+      <input id="sound-common" type="text" autocomplete="off" placeholder="e.g. Spotted Hyena">
+      <label for="sound-sci" id="sound-sci-label">Scientific name</label>
+      <input id="sound-sci" type="text" autocomplete="off" placeholder="Genus species, e.g. Crocuta crocuta">
+      <label for="sound-cat">Group</label>
+      <select id="sound-cat">
+        <option value="biophony">biophony (animals)</option>
+        <option value="geophony">geophony (wind, rain, water)</option>
+        <option value="anthropophony">anthropophony (people, machines)</option>
+        <option value="other">other</option>
+      </select>
+      <label for="sound-aliases">Other names</label>
+      <input id="sound-aliases" type="text" autocomplete="off" placeholder="optional, separated by ;  e.g. fisi; hyaena">
+    </div>
+    <div id="sound-similar"></div>
+    <div id="sound-errors" class="msg error" hidden></div>
+    <p class="hint">Saved as: <code id="sound-id">—</code> <span class="small">(the permanent id stored with labels)</span></p>
+    <details id="sound-guidelines"><summary>Guidelines</summary><ol id="sound-guide-list"></ol></details>
+    <div class="row end"><button id="sound-cancel">Cancel</button><button id="sound-add" class="primary" disabled>Add</button></div>
+  </div>
+</div>
+
 <audio id="audio" preload="auto"></audio>
 <script src="/static/app.js"></script>
 <script src="/static/agile.js"></script>
 <script src="/static/embed.js"></script>
+<script src="/static/species.js"></script>
 </body>
 </html>
