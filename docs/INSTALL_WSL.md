@@ -1,7 +1,9 @@
 # Installing Perch Hoplite Studio (Ubuntu, or Windows via WSL2)
 
 Studio runs on Linux. On Windows it runs inside Ubuntu (WSL2) and you use it
-from your normal Windows browser (Chrome/Edge) at http://localhost:8765.
+from your normal Windows browser (Chrome/Edge), usually at http://localhost:8765
+(if another program already uses that port, Studio picks the next free one,
+e.g. 8766, and prints the address).
 On plain Ubuntu, skip step 1.
 
 ## What you need
@@ -76,8 +78,10 @@ This creates `.venv` inside the folder with exactly the package versions in
 ~/repos/perch-hoplite-studio/.venv/bin/hoplite-studio serve
 ```
 
-Your browser opens http://localhost:8765 (on WSL the Windows browser; if not,
-type the address in Chrome/Edge). Keep the window open; **Ctrl+C** stops Studio.
+Your browser opens Studio (on WSL the Windows browser). The address is printed
+in the Ubuntu window ("Perch Hoplite Studio is running at …"), usually
+http://localhost:8765; if the browser does not open, type that address in
+Chrome/Edge. Keep the window open; **Ctrl+C** stops Studio.
 
 Shortcut (once):
 
@@ -120,7 +124,7 @@ then undo them (`git status` shows them; `git restore <file>` undoes one).
 | `git clone` asks for a password / "not found" | check the address: https://github.com/kiariegabriel/perch-hoplite-studio.git |
 | `nvidia-smi: command not found` in WSL | update the Windows NVIDIA driver; do not install one in Ubuntu |
 | GPU list is `[]` after installing with `--extra gpu` | check `nvidia-smi`; then `wsl --shutdown` in PowerShell and reopen Ubuntu |
-| Browser cannot connect | Studio must be running in the Ubuntu window; try http://127.0.0.1:8765 |
+| Browser cannot connect | Studio must be running in the Ubuntu window; use the address it printed (usually http://localhost:8765), or the same with 127.0.0.1 instead of localhost |
 | Studio says it uses port 8766 (or another) instead of 8765 | 8765 is taken by another program, e.g. VS Code or SSH forwarding a VM's ports; use the address it prints. If a Studio is already running, it is opened instead of a second one |
 | Terminal shows `[cudnn_frontend] Error: No execution plans support the graph` | harmless when Studio then prints "BirdNET 3.0 is using the GPU: its results matched the CPU exactly". If it prints "is using the CPU", embeddings are still correct (made on the CPU), only slower |
 | Task Manager shows the NVIDIA GPU at 0% while embedding | its default graph shows 3D graphics, not computing: pick "Cuda" or "Compute" in one of the GPU graph's menus. The embedding result line says "on the GPU" or "on the CPU" |

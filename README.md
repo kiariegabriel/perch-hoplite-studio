@@ -33,7 +33,7 @@ In short (Ubuntu 24.04, Python 3.12 via [uv](https://docs.astral.sh/uv/)):
 git clone https://github.com/kiariegabriel/perch-hoplite-studio.git
 cd perch-hoplite-studio
 uv sync --locked --extra gpu --extra test   # or --extra cpu without an NVIDIA GPU
-.venv/bin/hoplite-studio serve              # opens http://localhost:8765
+.venv/bin/hoplite-studio serve              # opens http://localhost:8765 (or the next free port)
 .venv/bin/hoplite-studio update             # later: get the latest version
 ```
 
@@ -45,12 +45,15 @@ run the tests, then commit and push.
 ## Start the GUI
 
 ```bash
-hoplite-studio serve --db /path/to/db_folder        # opens http://localhost:8765
+hoplite-studio serve --db /path/to/db_folder        # opens http://localhost:8765 (or the next free port)
 hoplite-studio serve --audio-root /new/audio/place  # if the audio has moved
 ```
 
 The server listens on this computer only. On an Azure VM, connect with an SSH
 tunnel: `ssh -L 8765:localhost:8765 <vm>` then open http://localhost:8765.
+The second number is the port Studio printed on the VM; the first is the
+port on your computer (pick a free one, e.g. `ssh -L 8780:localhost:8765 <vm>`
+and open http://localhost:8780, if a local Studio already uses 8765).
 
 If port 8765 is already taken (for example by a VS Code or SSH port forward
 to a VM), Studio uses the next free port (8766, …) and says so. If a Studio

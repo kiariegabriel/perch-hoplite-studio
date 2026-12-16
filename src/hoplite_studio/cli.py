@@ -57,7 +57,7 @@ def open_browser(url: str, fallback, wsl: bool | None = None) -> None:
 
 
 DEFAULT_PORT = 8765
-PORT_TRIES = 20   # 8765 busy -> try 8766 ... 8784
+PORT_TRIES = 20   # 8765 busy -> try 8766 ... 8785
 
 
 def bind_port(host: str, port: int):
