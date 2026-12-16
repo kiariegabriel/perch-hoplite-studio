@@ -171,7 +171,9 @@ class BirdNetV3Test(unittest.TestCase):
     return models.BirdNetV3.from_config(models.birdnet_v3_config())
 
   def test_gpu_that_agrees_with_the_cpu_is_used(self):
-    m = self.gpu(wrong=False)
+    with mock.patch.object(models, '_say') as say:
+      m = self.gpu(wrong=False)
+    say.assert_called_once_with(models.GPU_OK_MESSAGE)
     self.assertEqual((m.device, m.gpu_note), ('GPU', ''))
     cfg = mock.Mock(model_key='birdnet_v3.0', model_config=models.birdnet_v3_config())
     with mock.patch.object(models, 'get_model_class',
@@ -179,7 +181,9 @@ class BirdNetV3Test(unittest.TestCase):
       self.assertEqual(agile.load_embedding_model(cfg)[1], 'BirdNET 3.0 (GPU)')
 
   def test_gpu_with_wrong_results_falls_back_to_the_cpu(self):
-    m = self.gpu(wrong=True)
+    with mock.patch.object(models, '_say') as say:
+      m = self.gpu(wrong=True)
+    self.assertIn('BirdNET 3.0 is using the CPU', say.call_args[0][0])
     self.assertEqual(m.device, 'CPU')
     self.assertIn('GPU gave wrong results', m.gpu_note)
     cfg = mock.Mock(model_key='birdnet_v3.0', model_config=models.birdnet_v3_config())

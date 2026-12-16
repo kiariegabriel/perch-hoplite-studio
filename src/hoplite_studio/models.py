@@ -24,12 +24,12 @@ import dataclasses
 import hashlib
 import os
 import pathlib
+import sys
 import threading
 import urllib.request
 from typing import Any, Callable
 
 import numpy as np
-from absl import logging
 from ml_collections import config_dict
 from perch_hoplite.zoo import zoo_interface
 
@@ -174,6 +174,18 @@ def _onnx_providers() -> list[Any]:
 
 GPU_CHECK_MIN_COSINE = 0.9999
 
+# Printed in the terminal next to onnxruntime's own messages, which can look
+# alarming (cuDNN logs every method it cannot use while it finds one that it
+# can, e.g. on an RTX 3060). Those messages are kept for troubleshooting.
+GPU_OK_MESSAGE = (
+    'BirdNET 3.0 is using the GPU: its results matched the CPU exactly. Messages '
+    'from onnxruntime such as "No execution plans support the graph" are harmless here.')
+
+
+def _say(message: str) -> None:
+  """One plain line in the terminal (stderr, like the library messages)."""
+  print(message, file=sys.stderr, flush=True)
+
 
 # Batch sizes checked: a search clip (1), an odd size, and one 60 s chunk
 # (20 windows) -- cuDNN may pick a different method for each shape. Plus the
@@ -258,12 +270,14 @@ class BirdNetV3(zoo_interface.EmbeddingModel):
       cpu = ort.InferenceSession(path, sess_options=opts, providers=['CPUExecutionProvider'])
       cos = gpu_agrees_with_cpu(self._session, cpu, self._input)
       if cos < GPU_CHECK_MIN_COSINE:
-        logging.warning('BirdNET 3.0: the GPU gave different embeddings from the CPU '
-                        '(cosine %.4f); using the CPU.', cos)
         self._session = cpu
         self.gpu_note = f'the GPU gave wrong results (similarity {cos:.3f}), so the CPU is used'
+        _say(f'BirdNET 3.0 is using the CPU: on this GPU its results differed from the '
+             f'CPU (similarity {cos:.3f}; 1.000 means identical). Embeddings are made on '
+             'the CPU instead, so they are correct, only slower.')
       else:
         del cpu
+        _say(GPU_OK_MESSAGE)
 
   @property
   def device(self) -> str:
