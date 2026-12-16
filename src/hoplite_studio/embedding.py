@@ -505,4 +505,7 @@ def run_embedding(
           'errors': progress.errors[:200], 'n_errors': len(progress.errors),
           'files_without_embeddings': missing[:200], 'n_files_without_embeddings': len(missing),
           'n_files_without_date': n_without_date,
-          'model': model_config.model_key, 'elapsed_s': round(time.time() - progress.started, 1)}
+          'model': model_config.model_key, 'elapsed_s': round(time.time() - progress.started, 1),
+          # Only models that report it (BirdNET 3.0): where it ran, and why
+          # not on the GPU when the GPU failed its check.
+          'device': getattr(model, 'device', None), 'device_note': getattr(model, 'gpu_note', '')}

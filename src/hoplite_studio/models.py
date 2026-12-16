@@ -29,6 +29,7 @@ import urllib.request
 from typing import Any, Callable
 
 import numpy as np
+from absl import logging
 from ml_collections import config_dict
 from perch_hoplite.zoo import zoo_interface
 
@@ -158,12 +159,51 @@ def _onnx_providers() -> list[Any]:
       # Grow the GPU memory pool only as needed: Perch/TensorFlow, a notebook
       # or another program may share the GPU.
       'arena_extend_strategy': 'kSameAsRequested',
+      # RTX 4060: exact and fast (20 min of audio in 2.0 s). RTX 3060 (WSL2,
+      # cuDNN 9.29): logs "No execution plans support the graph" and gives
+      # WRONG embeddings (cosine 0.63 vs the CPU) -- caught by the check in
+      # BirdNetV3, which then uses the CPU. 'DEFAULT' is exact on both but
+      # slower than the CPU (4060: 12.5 s; 3060: 2.6 s per 64 segments).
       'cudnn_conv_algo_search': 'HEURISTIC',
-      # Full float32 maths: the same embeddings as on the CPU (cosine 1.0
-      # vs 0.999 with TF32) for ~14% more time on an RTX 4060. A database
-      # embedded on a GPU is often searched from a CPU-only laptop.
+      # Full float32 maths: TF32 moved embeddings to cosine 0.999 (real
+      # audio) or 0.56 (noise) vs the CPU. A database embedded on a GPU is
+      # often searched from a CPU-only laptop, so they must agree.
       'use_tf32': 0,
   }), 'CPUExecutionProvider']
+
+
+GPU_CHECK_MIN_COSINE = 0.9999
+
+
+# Batch sizes checked: a search clip (1), an odd size, and one 60 s chunk
+# (20 windows) -- cuDNN may pick a different method for each shape.
+GPU_CHECK_BATCHES = (1, 7, 20)
+
+
+def _check_input() -> np.ndarray:
+  """20 test segments of 3 s: noise at several levels (the input that
+  exposed both GPU problems), tone sweeps, and mixes."""
+  rng = np.random.default_rng(0)
+  t = np.arange(96000) / 32000
+  rows = []
+  for i in range(20):
+    sweep = 0.1 * np.sin(2 * np.pi * (300 + 200 * i + 1500 * t) * t)
+    noise = rng.normal(0, (0.01, 0.05, 0.2)[i % 3], 96000)
+    rows.append((noise, sweep, noise + sweep, 0.5 * noise + sweep)[i % 4])
+  return np.stack(rows).astype(np.float32)
+
+
+def gpu_agrees_with_cpu(gpu_session: Any, cpu_session: Any, input_name: str) -> float:
+  """Smallest cosine similarity between GPU and CPU embeddings of the test
+  input, over every batch size in GPU_CHECK_BATCHES."""
+  x = _check_input()
+  c = cpu_session.run(['embeddings'], {input_name: x})[0]
+  worst = 1.0
+  for b in GPU_CHECK_BATCHES:
+    g = gpu_session.run(['embeddings'], {input_name: x[:b]})[0]
+    cos = (g * c[:b]).sum(1) / (np.linalg.norm(g, axis=1) * np.linalg.norm(c[:b], axis=1) + 1e-12)
+    worst = min(worst, float(cos.min()))
+  return worst
 
 
 def onnx_gpu_available() -> bool:
@@ -203,6 +243,20 @@ class BirdNetV3(zoo_interface.EmbeddingModel):
     self._session = ort.InferenceSession(path, sess_options=opts,
                                          providers=_onnx_providers())
     self._input = self._session.get_inputs()[0].name
+    self.gpu_note = ''
+    if self.device == 'GPU':
+      # Never trust a GPU blindly: some GPU/cuDNN combinations silently
+      # compute wrong embeddings. Compare with the CPU once; use the CPU if
+      # they disagree.
+      cpu = ort.InferenceSession(path, sess_options=opts, providers=['CPUExecutionProvider'])
+      cos = gpu_agrees_with_cpu(self._session, cpu, self._input)
+      if cos < GPU_CHECK_MIN_COSINE:
+        logging.warning('BirdNET 3.0: the GPU gave different embeddings from the CPU '
+                        '(cosine %.4f); using the CPU.', cos)
+        self._session = cpu
+        self.gpu_note = f'the GPU gave wrong results (similarity {cos:.3f}), so the CPU is used'
+      else:
+        del cpu
 
   @property
   def device(self) -> str:

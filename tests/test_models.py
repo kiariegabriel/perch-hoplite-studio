@@ -28,27 +28,34 @@ class _Named:
 
 
 class FakeSession:
-  """onnxruntime.InferenceSession look-alike: embedding = segment mean
-  repeated 1,280 times; records every batch it is given."""
+  """onnxruntime.InferenceSession look-alike. Embedding: column 0 = segment
+  mean, the rest also depend on the spread; records every batch it is given.
+  A session created with the CUDA provider acts as a GPU; with
+  `gpu_is_wrong` set, its embeddings differ from the CPU's."""
 
   calls: list = []
+  gpu_is_wrong = False
 
   def __init__(self, path, sess_options=None, providers=None):
     self.path = path
-    self.providers = providers
+    self.gpu = any((p[0] if isinstance(p, tuple) else p) == 'CUDAExecutionProvider'
+                   for p in providers or [])
 
   def get_inputs(self):
     return [_Named('input')]
 
   def get_providers(self):
-    return ['CPUExecutionProvider']
+    return (['CUDAExecutionProvider'] if self.gpu else []) + ['CPUExecutionProvider']
 
   def run(self, names, feeds):
     x = feeds['input']
     FakeSession.calls.append(x.shape)
     assert names == ['embeddings'], names
     assert x.dtype == np.float32 and x.shape[1] == 96000, x.shape
-    return [np.repeat(x.mean(axis=1, keepdims=True), 1280, axis=1).astype(np.float32)]
+    j = np.arange(1280)
+    wave = np.cos(j) if (self.gpu and FakeSession.gpu_is_wrong) else np.sin(j)
+    emb = x.mean(axis=1, keepdims=True) + x.std(axis=1, keepdims=True) * wave
+    return [emb.astype(np.float32)]
 
 
 def fake_model_env(test: unittest.TestCase, tmp: pathlib.Path):
@@ -154,6 +161,41 @@ class BirdNetV3Test(unittest.TestCase):
     m = models.BirdNetV3.from_config(cfg)
     self.assertEqual(m._session.path, str(models.birdnet_v3_path()))
 
+  def gpu(self, wrong):
+    FakeSession.gpu_is_wrong = wrong
+    self.addCleanup(setattr, FakeSession, 'gpu_is_wrong', False)
+    p = mock.patch.object(models, '_onnx_providers',
+                          lambda: [('CUDAExecutionProvider', {}), 'CPUExecutionProvider'])
+    p.start()
+    self.addCleanup(p.stop)
+    return models.BirdNetV3.from_config(models.birdnet_v3_config())
+
+  def test_gpu_that_agrees_with_the_cpu_is_used(self):
+    m = self.gpu(wrong=False)
+    self.assertEqual((m.device, m.gpu_note), ('GPU', ''))
+    cfg = mock.Mock(model_key='birdnet_v3.0', model_config=models.birdnet_v3_config())
+    with mock.patch.object(models, 'get_model_class',
+                           return_value=mock.Mock(from_config=lambda _cfg: m)):
+      self.assertEqual(agile.load_embedding_model(cfg)[1], 'BirdNET 3.0 (GPU)')
+
+  def test_gpu_with_wrong_results_falls_back_to_the_cpu(self):
+    m = self.gpu(wrong=True)
+    self.assertEqual(m.device, 'CPU')
+    self.assertIn('GPU gave wrong results', m.gpu_note)
+    cfg = mock.Mock(model_key='birdnet_v3.0', model_config=models.birdnet_v3_config())
+    with mock.patch.object(models, 'get_model_class',
+                           return_value=mock.Mock(from_config=lambda _cfg: m)):
+      self.assertTrue(agile.load_embedding_model(cfg)[1].startswith('BirdNET 3.0 (CPU: the GPU'))
+    # Embeddings now come from the CPU session.
+    out = m.embed(np.ones(96000, np.float32)).embeddings
+    self.assertAlmostEqual(float(out[0, 0, 0]), 1.0)
+
+  def test_check_input_is_varied(self):
+    x = models._check_input()
+    self.assertEqual(x.shape, (20, 96000))
+    self.assertLessEqual(max(models.GPU_CHECK_BATCHES), len(x))
+    self.assertTrue((x.std(axis=1) > 0.005).all())
+
   def test_registry(self):
     self.assertIs(models.get_model_class('birdnet_v3.0'), models.BirdNetV3)
     self.assertEqual(models.get_model_class('placeholder_model').__name__, 'PlaceholderModel')
@@ -197,6 +239,7 @@ class EmbedWithBirdNetV3Test(unittest.TestCase):
     self.assertEqual((cfg['model_key'], cfg['embedding_dim']), ('birdnet_v3.0', 1280))
     self.assertEqual(cfg['model_config']['window_size_s'], 3.0)
     self.assertEqual(cfg['model_config']['model_path'], '')
+    self.assertEqual((res['device'], res['device_note']), ('CPU', ''))
     # Adding more audio with the same model is allowed; another model is not.
     self.assertEqual(embedding.check_output(self.db, 'birdnet_v3.0', 'test')['status'], 'append')
     with self.assertRaisesRegex(embedding.EmbedError, 'different model'):

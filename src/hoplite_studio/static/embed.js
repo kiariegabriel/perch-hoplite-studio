@@ -324,6 +324,7 @@ function emShowResult(job) {
   $('em-job-msg').textContent = r.stopped ? job.message : `✓ Finished in ${fmtDuration(r.elapsed_s)}.`;
   const parts = [
     el('p', { text: `${r.windows_in_db.toLocaleString()} segments in the database · ${r.chunks_embedded.toLocaleString()} chunks embedded` +
+      (r.device ? ` · on the ${r.device}` + (r.device_note ? ` (${r.device_note})` : '') : '') +
       (r.chunks_skipped ? ` · ${r.chunks_skipped.toLocaleString()} were already done` : '') }),
   ];
   if (r.n_files_without_date) {

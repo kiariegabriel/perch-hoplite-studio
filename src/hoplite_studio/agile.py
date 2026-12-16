@@ -122,6 +122,8 @@ def load_embedding_model(cfg: Any):
 
   model = models.get_model_class(cfg.model_key).from_config(cfg.model_config)
   if cfg.model_key == models.BIRDNET_V3:
+    if model.gpu_note:
+      return model, f'BirdNET 3.0 (CPU: {model.gpu_note})'
     return model, f'BirdNET 3.0 ({model.device})'
   return model, f'{cfg.model_key} {tfhub.rsplit("/", 1)[-1]}'.strip()
 
