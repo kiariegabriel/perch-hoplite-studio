@@ -190,6 +190,21 @@ class BirdNetV3Test(unittest.TestCase):
     out = m.embed(np.ones(96000, np.float32)).embeddings
     self.assertAlmostEqual(float(out[0, 0, 0]), 1.0)
 
+  def test_tf32_forbidden_by_default(self):
+    import hoplite_studio  # pylint: disable=import-outside-toplevel,unused-import
+    self.assertEqual(os.environ.get('NVIDIA_TF32_OVERRIDE'), '0')
+
+  def test_check_covers_the_largest_batch(self):
+    sizes = []
+
+    class Recorder:
+      def run(self, names, feeds):
+        sizes.append(len(feeds['input']))
+        return [np.ones((len(feeds['input']), 4), np.float32)]
+    self.assertEqual(models.gpu_agrees_with_cpu(Recorder(), Recorder(), 'input'), 1.0)
+    self.assertIn(models.MAX_BATCH, sizes)
+    self.assertEqual(models.BirdNetV3.__dataclass_fields__['batch_size'].default, models.MAX_BATCH)
+
   def test_check_input_is_varied(self):
     x = models._check_input()
     self.assertEqual(x.shape, (20, 96000))

@@ -107,7 +107,12 @@ the official ONNX file with ONNX Runtime and gets exactly what the official
   use another folder). Offline computer: put `BirdNET+_V3.0_Global_12K_FP32.onnx`
   in that folder yourself.
 * **GPU:** used when there is one (`onnxruntime-gpu`, which uses the CUDA 12
-  libraries TensorFlow installs). Without one it runs on the CPU, still
+  libraries TensorFlow installs), but only after a check: when the model
+  loads, Studio embeds test sounds on the GPU and on the CPU and uses the
+  CPU if they differ. Studio also forbids NVIDIA's reduced-precision TF32
+  maths (`NVIDIA_TF32_OVERRIDE=0`): on an RTX 3060 it otherwise changed
+  BirdNET 3.0 embeddings for batches of 24+ segments. Embeddings made on a
+  GPU therefore match those made on a CPU. Without one it runs on the CPU, still
   fast: 21 minutes of audio took 11 s on a 20-thread laptop CPU (i9-13900H).
 * The database records the model as `birdnet_v3.0`. Hoplite's own notebooks do
   not know this model, so they can open such a database but cannot embed new

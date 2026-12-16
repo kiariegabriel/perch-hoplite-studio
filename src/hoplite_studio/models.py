@@ -176,8 +176,11 @@ GPU_CHECK_MIN_COSINE = 0.9999
 
 
 # Batch sizes checked: a search clip (1), an odd size, and one 60 s chunk
-# (20 windows) -- cuDNN may pick a different method for each shape.
+# (20 windows) -- cuDNN may pick a different method for each shape. Plus the
+# largest batch BirdNetV3 sends, filled with loud noise: the case that went
+# wrong on an RTX 3060 (batches of 24+ ran in TF32 despite use_tf32=0).
 GPU_CHECK_BATCHES = (1, 7, 20)
+MAX_BATCH = 32
 
 
 def _check_input() -> np.ndarray:
@@ -196,14 +199,18 @@ def _check_input() -> np.ndarray:
 def gpu_agrees_with_cpu(gpu_session: Any, cpu_session: Any, input_name: str) -> float:
   """Smallest cosine similarity between GPU and CPU embeddings of the test
   input, over every batch size in GPU_CHECK_BATCHES."""
+  def cos(a, b):
+    return (a * b).sum(1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1) + 1e-12)
   x = _check_input()
   c = cpu_session.run(['embeddings'], {input_name: x})[0]
   worst = 1.0
   for b in GPU_CHECK_BATCHES:
     g = gpu_session.run(['embeddings'], {input_name: x[:b]})[0]
-    cos = (g * c[:b]).sum(1) / (np.linalg.norm(g, axis=1) * np.linalg.norm(c[:b], axis=1) + 1e-12)
-    worst = min(worst, float(cos.min()))
-  return worst
+    worst = min(worst, float(cos(g, c[:b]).min()))
+  noise = np.random.default_rng(0).normal(0, 0.05, (MAX_BATCH, 96000)).astype(np.float32)
+  g = gpu_session.run(['embeddings'], {input_name: noise})[0]
+  c = cpu_session.run(['embeddings'], {input_name: noise})[0]
+  return min(worst, float(cos(g, c).min()))
 
 
 def onnx_gpu_available() -> bool:
@@ -227,7 +234,7 @@ class BirdNetV3(zoo_interface.EmbeddingModel):
   window_size_s: float = 3.0
   hop_size_s: float = 3.0
   model_path: str = ''          # empty: the downloaded file (see model_dir)
-  batch_size: int = 64          # segments per ONNX run (bounds GPU memory)
+  batch_size: int = MAX_BATCH   # segments per ONNX run; the GPU check covers this size
 
   def __post_init__(self):
     try:
