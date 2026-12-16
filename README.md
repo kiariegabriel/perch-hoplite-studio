@@ -16,7 +16,9 @@ reviewed segment), so stock Hoplite notebooks keep working. Studio adds columns:
 | `segment_offsets` | the reviewed segment, `[start, end]` in recording seconds |
 | `segment_id` | links all rows saved from one review |
 | `exhaustive` | 1 = "I've labelled everything I can hear in this segment" |
-| `note`, `annotated_at` | free text; save time |
+| `note`, `segment_note` | free text about this sound / about the whole segment |
+| `annotated_at` | save time |
+| `query_label` | (schema v2) what was being searched for when the row was saved in Agile modelling, e.g. a Lion row saved while reviewing hyena results; empty from the Review tab and in older rows |
 
 `offsets` are always stored in **recording time**; the GUI shows times
 relative to the segment (0–5 s). Annotator = Hoplite's `provenance`.
@@ -97,7 +99,8 @@ pick a model, choose where to save the database, and **Start embedding**.
   to continue (finished chunks are skipped, not re-embedded).
 * To add more audio later, choose the same database folder and model.
 * Models offered: Perch v2 (default), BirdNET 3.0, BirdNET 2.4, Perch v1,
-  SurfPerch, multispecies whale. Without a GPU, embedding runs at roughly real time.
+  SurfPerch, multispecies whale. Without a GPU, Perch v2 embeds at roughly real
+  time; BirdNET 3.0 is much faster on a CPU (see below).
 
 ### BirdNET 3.0
 
@@ -131,6 +134,21 @@ one-at-a-time vs ~170 s and ~5.5 GB with Hoplite's 8 parallel calls; parallel
 calls can also run out of memory when another process shares the GPU); no per-thread
 copies of the database; files that produce no embeddings are listed;
 TensorFlow only takes the GPU memory it needs (`TF_FORCE_GPU_ALLOW_GROWTH`).
+
+* **One input size for Perch models.** Perch v2's GPU model is compiled once
+  for every new number of 5 s windows it is given, which takes several
+  seconds of CPU time (7.5–10.5 s on an RTX 4060; a size it has seen takes
+  0.05 s). Recordings of many different lengths therefore spent most of their
+  time compiling. Studio pads each chunk of a Perch-family model (Perch v2,
+  Perch v1, SurfPerch) with silence to the full chunk length and keeps only
+  the real windows, so the model compiles once. Embeddings are identical; the
+  23-file lion/hyena test folder went from 89 s to 19 s on an RTX 3060.
+* **No TF32 on the GPU.** NVIDIA's reduced-precision TF32 maths (on RTX 30xx
+  and newer) can make GPU embeddings differ from CPU embeddings. Studio turns
+  it off for every model (`NVIDIA_TF32_OVERRIDE=0`; set it yourself to
+  override), so a database embedded on a GPU can be searched from a laptop
+  without one. Cost: Perch v2 about 8% slower; see BirdNET 3.0 above for why
+  it matters.
 
 ## Species / sound list
 
@@ -198,7 +216,7 @@ Back up first if it's your only copy.
 ## Development
 
 ```bash
-python -m pytest tests     # 110 tests; browser checks: tests/browser/README.md
+python -m pytest tests     # 159 tests; browser checks: tests/browser/README.md
 ```
 
 ## License and citation

@@ -11,7 +11,7 @@ On plain Ubuntu, skip step 1.
 | Windows 10 (21H2+) or 11 with WSL2 | `wsl --install` done (Windows only) |
 | **Ubuntu 24.04** | the version Studio is developed and tested on |
 | The code | public on GitHub: https://github.com/kiariegabriel/perch-hoplite-studio (no account needed) |
-| Internet | ~8 GB of packages with GPU support; the Perch v2 model (~0.4 GB) on first use |
+| Internet | ~8 GB of packages with GPU support; the Perch v2 model (~0.4 GB) and, if you use it, the BirdNET 3.0 model (345 MB) on first use |
 | NVIDIA GPU (optional) | only the **Windows** NVIDIA driver; never install a driver inside WSL |
 | ~15 GB free disk | packages + model + room for databases |
 
@@ -95,7 +95,8 @@ studio-update     # = hoplite-studio update
 
 It downloads the latest version, makes the installed packages match
 `uv.lock` (keeping GPU or CPU as installed), and tells you whether to
-**restart Studio** or just **reload the page**. If it says you have local
+**restart Studio** or just **reload the page**. Stop Studio (Ctrl+C) before
+updating. If it says you have local
 changes, you edited files in the folder: keep a copy of anything you need,
 then undo them (`git status` shows them; `git restore <file>` undoes one).
 
@@ -120,7 +121,10 @@ then undo them (`git status` shows them; `git restore <file>` undoes one).
 | `nvidia-smi: command not found` in WSL | update the Windows NVIDIA driver; do not install one in Ubuntu |
 | GPU list is `[]` after installing with `--extra gpu` | check `nvidia-smi`; then `wsl --shutdown` in PowerShell and reopen Ubuntu |
 | Browser cannot connect | Studio must be running in the Ubuntu window; try http://127.0.0.1:8765 |
-| "Address already in use" | another Studio is running; stop it, or `serve --port 8770` |
+| Studio says it uses port 8766 (or another) instead of 8765 | 8765 is taken by another program, e.g. VS Code or SSH forwarding a VM's ports; use the address it prints. If a Studio is already running, it is opened instead of a second one |
+| Terminal shows `[cudnn_frontend] Error: No execution plans support the graph` | harmless when Studio then prints "BirdNET 3.0 is using the GPU: its results matched the CPU exactly". If it prints "is using the CPU", embeddings are still correct (made on the CPU), only slower |
+| Task Manager shows the NVIDIA GPU at 0% while embedding | its default graph shows 3D graphics, not computing: pick "Cuda" or "Compute" in one of the GPU graph's menus. The embedding result line says "on the GPU" or "on the CPU" |
+| Browser shows the old page after an update | reload once with **Ctrl+Shift+R** |
 | Something odd after Windows sleep | `wsl --shutdown` in PowerShell, reopen Ubuntu, start Studio again |
 
 ## Without GitHub access

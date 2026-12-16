@@ -16,3 +16,8 @@ hoplite-studio serve --no-browser --db /path/to/TEST_COPY_db   # in another term
 
 Afterwards remove the test rows:
 `sqlite3 TEST_COPY_db/hoplite.sqlite "delete from annotations where provenance='claude_test'"`.
+
+`check_birdnet_v3.py` (embed with BirdNET 3.0, open the database, search with
+a clip) takes its paths from environment variables instead and refuses to
+start if the database box does not show the path you gave:
+`BASE=/audio QUERY=/clip.wav DB=/scratch/bn3_db URL=http://localhost:8799/`.
