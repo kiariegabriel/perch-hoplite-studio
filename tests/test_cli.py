@@ -33,5 +33,87 @@ class BrowserTest(unittest.TestCase):
     fallback.assert_called_once_with('http://localhost:8765')
 
 
+class PortTest(unittest.TestCase):
+  """Choosing the port for `serve`."""
+
+  def setUp(self):
+    import socket
+    # A real busy port: something listening, like a VS Code port forward.
+    self.busy = socket.socket()
+    self.busy.bind(('127.0.0.1', 0))
+    self.busy.listen()
+    self.addCleanup(self.busy.close)
+    self.port = self.busy.getsockname()[1]
+    self.opened = []
+    self.addCleanup(lambda: [s.close() for s in self.opened])
+
+  def pick(self, port, studio=False):
+    choice = cli.pick_port('127.0.0.1', port, studio_at=lambda url: studio)
+    if choice[0] == 'socket':
+      self.opened.append(choice[1])
+    return choice
+
+  def test_free_port_is_used(self):
+    free = cli.bind_port('127.0.0.1', 0)
+    free_port = free.getsockname()[1]
+    free.close()
+    kind, sock, port = self.pick(free_port)
+    self.assertEqual((kind, port), ('socket', free_port))
+    self.assertEqual(sock.getsockname()[1], free_port)
+
+  def test_busy_default_port_moves_to_a_free_one(self):
+    with mock.patch.object(cli, 'DEFAULT_PORT', self.port):
+      kind, sock, port = self.pick(None)
+    self.assertEqual(kind, 'socket')
+    self.assertGreater(port, self.port)
+    self.assertLessEqual(port, self.port + cli.PORT_TRIES)
+    self.assertEqual(sock.getsockname()[1], port)
+
+  def test_busy_chosen_port_is_an_error(self):
+    kind, message = self.pick(self.port)
+    self.assertEqual(kind, 'error')
+    self.assertIn(f'--port {self.port + 1}', message)
+
+  def test_studio_already_running_is_reused(self):
+    with mock.patch.object(cli, 'DEFAULT_PORT', self.port):
+      self.assertEqual(self.pick(None, studio=True), ('existing', f'http://localhost:{self.port}'))
+
+  def test_studio_that_moved_to_a_later_port_is_reused(self):
+    # 8765 held by another program, a Studio already on 8766: use that Studio.
+    later = f'http://localhost:{self.port + 1}'
+    with mock.patch.object(cli, 'DEFAULT_PORT', self.port):
+      choice = cli.pick_port('127.0.0.1', None, studio_at=lambda url: url == later,
+                             bind=lambda h, p: None)
+    self.assertEqual(choice, ('existing', later))
+
+  def test_no_free_port_at_all(self):
+    choice = cli.pick_port('127.0.0.1', None, studio_at=lambda url: False, bind=lambda h, p: None)
+    self.assertEqual(choice[0], 'error')
+
+  def test_is_studio_only_for_studio_pages(self):
+    import http.server
+    import threading
+
+    class Page(http.server.BaseHTTPRequestHandler):
+      body = b''
+
+      def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(Page.body)
+
+      def log_message(self, *a):
+        pass
+    srv = http.server.HTTPServer(('127.0.0.1', 0), Page)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    self.addCleanup(srv.shutdown)
+    url = f'http://127.0.0.1:{srv.server_address[1]}'
+    Page.body = b'<title>Perch Hoplite Studio</title>'
+    self.assertTrue(cli.is_studio(url))
+    Page.body = b'<title>Jupyter</title>'
+    self.assertFalse(cli.is_studio(url))
+    self.assertFalse(cli.is_studio('http://127.0.0.1:9', timeout=0.5))   # nothing there
+
+
 if __name__ == '__main__':
   unittest.main()

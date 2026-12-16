@@ -50,6 +50,11 @@ hoplite-studio serve --audio-root /new/audio/place  # if the audio has moved
 The server listens on this computer only. On an Azure VM, connect with an SSH
 tunnel: `ssh -L 8765:localhost:8765 <vm>` then open http://localhost:8765.
 
+If port 8765 is already taken (for example by a VS Code or SSH port forward
+to a VM), Studio uses the next free port (8766, …) and says so. If a Studio
+is already running, it is opened in the browser instead of starting a second
+one. `--port N` asks for one port exactly (an error if it is busy).
+
 ## Review tab
 
 Go back over segments chosen without a search: add exact call times or other

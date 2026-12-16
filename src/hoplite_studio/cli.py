@@ -56,23 +56,111 @@ def open_browser(url: str, fallback, wsl: bool | None = None) -> None:
   fallback(url)
 
 
+DEFAULT_PORT = 8765
+PORT_TRIES = 20   # 8765 busy -> try 8766 ... 8784
+
+
+def bind_port(host: str, port: int):
+  """A socket bound to (host, port), or None if the port is taken.
+
+  Studio binds the socket itself and hands it to uvicorn, so the port that
+  is checked is exactly the port that is used.
+  """
+  import socket  # pylint: disable=g-import-not-at-top
+
+  sock = socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET, socket.SOCK_STREAM)
+  # Allow a quick restart (old connections in TIME_WAIT); on Linux this
+  # does NOT let two programs listen on the same port.
+  sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+  try:
+    sock.bind((host, port))
+  except OSError:
+    sock.close()
+    return None
+  return sock
+
+
+def url_for(host: str, port: int) -> str:
+  return f'http://{"localhost" if host in ("127.0.0.1", "0.0.0.0") else host}:{port}'
+
+
+def is_studio(url: str, timeout: float = 1.0) -> bool:
+  """True if a Perch Hoplite Studio answers at url."""
+  import urllib.request  # pylint: disable=g-import-not-at-top
+
+  try:
+    with urllib.request.urlopen(url + '/', timeout=timeout) as r:
+      return b'Perch Hoplite Studio' in r.read(65536)
+  except Exception:  # pylint: disable=broad-except
+    return False
+
+
+def pick_port(host: str, port: int | None, studio_at=is_studio, bind=bind_port):
+  """Where to run: ('socket', sock, port), ('existing', url) or ('error', message).
+
+  * the port is free -> use it;
+  * another Studio answers there -> use that one (two Studios on one
+    database would get in each other's way);
+  * busy, and the user chose the port (--port) -> error;
+  * busy, default port -> the next free port.
+  """
+  explicit = port is not None
+  port = DEFAULT_PORT if port is None else port
+  sock = bind(host, port)
+  if sock is not None:
+    return ('socket', sock, port)
+  if studio_at(url_for(host, port)):
+    return ('existing', url_for(host, port))
+  if explicit:
+    return ('error', f'Port {port} is already used by another program. Stop that program, '
+                     f'or choose another port, e.g. --port {port + 1}.')
+  for p in range(port + 1, port + 1 + PORT_TRIES):
+    sock = bind(host, p)
+    if sock is not None:
+      return ('socket', sock, p)
+    if studio_at(url_for(host, p)):   # an earlier Studio that moved here too
+      return ('existing', url_for(host, p))
+  return ('error', f'Ports {port}-{port + PORT_TRIES} are all in use. Choose one with --port.')
+
+
 def _serve(args: argparse.Namespace) -> int:
   import threading  # pylint: disable=g-import-not-at-top
   import webbrowser  # pylint: disable=g-import-not-at-top
+
+  choice = pick_port(args.host, args.port)
+  if choice[0] == 'error':
+    print(choice[1], file=sys.stderr)
+    return 1
+  if choice[0] == 'existing':
+    url = choice[1]
+    print(f'Perch Hoplite Studio is already running at {url} (probably in another '
+          'terminal window), so it was not started again.'
+          + ('' if args.no_browser else ' Opening it in your browser.'))
+    if args.db:
+      print(f'Open {args.db} from the database menu there, or stop the other Studio '
+            '(Ctrl+C in its window) and start again.')
+    if not args.no_browser:
+      open_browser(url, webbrowser.open)
+    return 0
+  _, sock, port = choice
 
   import uvicorn  # pylint: disable=g-import-not-at-top
 
   from hoplite_studio import server  # pylint: disable=g-import-not-at-top
 
+  if port != (args.port or DEFAULT_PORT):
+    print(f'Port {DEFAULT_PORT} is already used by another program (for example a VS Code '
+          f'or SSH port forward to a VM), so Studio uses port {port} instead.')
   app = server.create_app(db_path=args.db, audio_root=args.audio_root)
-  url = f'http://{"localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host}:{args.port}'
+  url = url_for(args.host, port)
   print(f'Perch Hoplite Studio is running at {url}  (press Ctrl+C to stop)')
   if args.host == '0.0.0.0':
     print('WARNING: listening on all network interfaces with no login. '
           'Only do this on a trusted network; on Azure prefer an SSH tunnel.')
   if not args.no_browser:
     threading.Timer(1.5, lambda: open_browser(url, webbrowser.open)).start()
-  uvicorn.run(app, host=args.host, port=args.port, log_level='warning')
+  config = uvicorn.Config(app, host=args.host, port=port, log_level='warning')
+  uvicorn.Server(config).run(sockets=[sock])
   return 0
 
 
@@ -122,7 +210,8 @@ def main(argv: list[str] | None = None) -> int:
   s.add_argument('--audio-root', help='Folder where the audio now lives, if moved')
   s.add_argument('--host', default='127.0.0.1',
                  help='127.0.0.1 = this computer only (default, safest)')
-  s.add_argument('--port', type=int, default=8765)
+  s.add_argument('--port', type=int, default=None,
+                 help=f'Port (default {DEFAULT_PORT}; if it is busy, the next free one)')
   s.add_argument('--no-browser', action='store_true', help="Don't open a browser")
   s.set_defaults(func=_serve)
 
