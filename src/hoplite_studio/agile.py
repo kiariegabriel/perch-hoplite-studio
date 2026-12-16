@@ -116,11 +116,14 @@ def load_embedding_model(cfg: Any):
 
   tfhub = str(cfg.model_config.get('tfhub_path', '') or '')
   if tfhub.endswith('/perch_v2') and not model_configs.has_gpu_tf():
+    from hoplite_studio import models  # pylint: disable=g-import-not-at-top
     preset = model_configs.get_preset_model_config('perch_v2_cpu')
-    return preset.load_model(), 'Perch v2 (CPU build; this computer has no GPU)'
+    return (models.fix_silent_windows(preset.load_model()),
+            'Perch v2 (CPU build; this computer has no GPU)')
   from hoplite_studio import models  # pylint: disable=g-import-not-at-top
 
-  model = models.get_model_class(cfg.model_key).from_config(cfg.model_config)
+  model = models.fix_silent_windows(
+      models.get_model_class(cfg.model_key).from_config(cfg.model_config))
   if cfg.model_key == models.BIRDNET_V3:
     if model.gpu_note:
       return model, f'BirdNET 3.0 (CPU: {model.gpu_note})'

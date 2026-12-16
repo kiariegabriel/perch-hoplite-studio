@@ -302,3 +302,26 @@ class RealModelTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class SilentWindowTest(unittest.TestCase):
+  """Hoplite leaves silent windows uninitialised; Studio makes them zeros."""
+
+  def test_silent_window_becomes_zeros_and_others_are_unchanged(self):
+    import warnings
+    from perch_hoplite.zoo import placeholder_model
+    from perch_hoplite.zoo import model_configs
+    model = placeholder_model.PlaceholderModel.from_config(
+        model_configs.get_preset_model_config('placeholder').model_config)
+    frames = np.random.default_rng(0).normal(size=(3, 1000)).astype(np.float32)
+    frames[1] = 0.0                 # digital silence
+    frames[2] = 0.3                 # constant (DC) is silent after removing the mean
+    original = model.normalize_audio(frames, 0.25)
+    models.fix_silent_windows(model)
+    with warnings.catch_warnings():
+      warnings.simplefilter('error')   # no "uninitialized memory" warning
+      fixed = model.normalize_audio(frames, 0.25)
+    np.testing.assert_array_equal(fixed[1], 0.0)
+    np.testing.assert_array_equal(fixed[2], 0.0)
+    np.testing.assert_allclose(fixed[0], original[0])
+    self.assertIs(model.normalize_audio(frames, None), frames)

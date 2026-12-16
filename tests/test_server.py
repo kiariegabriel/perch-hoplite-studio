@@ -6,6 +6,7 @@ import os
 import pathlib
 import tempfile
 import unittest
+import unittest.mock
 
 import numpy as np
 import soundfile as sf
@@ -504,3 +505,45 @@ class ServerTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class ShutdownTest(unittest.TestCase):
+  """Ctrl+C: running jobs are stopped like the Stop button, then saved."""
+
+  def test_running_embedding_is_stopped_and_saved(self):
+    studio = server.Studio()
+    saved = []
+
+    def embed(job):
+      while not job.cancel_requested:   # like run_embedding's should_stop
+        time.sleep(0.01)
+      saved.append('committed what was done')
+      return {'stopped': True}
+    studio.jobs.start('embed', 'Embed x into y', embed)
+    said = []
+    stuck = studio.shutdown(say=said.append, wait_s=5)
+    self.assertEqual(stuck, [])
+    self.assertEqual(saved, ['committed what was done'])
+    self.assertEqual(said[0], 'Closing Perch Hoplite Studio…')
+    self.assertTrue(any('stopping it and saving' in s for s in said))
+    self.assertTrue(any('continue where it stopped' in s for s in said))
+    self.assertEqual(said[-1], 'Everything is saved.')
+
+  def test_job_that_does_not_stop_is_reported(self):
+    studio = server.Studio()
+    release = []
+    studio.jobs.start('inference', 'Run clf on all audio', lambda job: release.append(
+        time.sleep(1.0)))
+    said = []
+    stuck = studio.shutdown(say=said.append, wait_s=0.2)
+    self.assertEqual(len(stuck), 1)
+    self.assertTrue(any('did not stop within' in s for s in said))
+    self.assertNotIn('Everything is saved.', said)
+
+  def test_closing_the_app_runs_shutdown(self):
+    app = server.create_app()
+    studio = app.state.studio
+    with unittest.mock.patch.object(studio, 'shutdown') as shutdown:
+      with TestClient(app) as client:
+        self.assertEqual(client.get('/api/status').status_code, 200)
+      shutdown.assert_called_once()

@@ -99,7 +99,10 @@ pick a model, choose where to save the database, and **Start embedding**.
 * **Deployments = first-level subfolders** of the chosen folder, so choose
   the folder whose subfolders are your sites/recorders.
 * **Stop** keeps everything done so far; start again with the same settings
-  to continue (finished chunks are skipped, not re-embedded).
+  to continue (finished chunks are skipped, not re-embedded). Closing Studio
+  with **Ctrl+C** does the same: it stops a running embedding, saves it, then
+  closes (Hoplite itself only saves every 128 batches, so a hard stop could
+  lose up to 4,096 chunks of work).
 * To add more audio later, choose the same database folder and model.
 * Models offered: Perch v2 (default), BirdNET 3.0, BirdNET 2.4, Perch v1,
   SurfPerch, multispecies whale. Without a GPU, Perch v2 embeds at roughly real

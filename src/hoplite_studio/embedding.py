@@ -445,7 +445,7 @@ def load_preset(model_key: str):
         model_key=models.BIRDNET_V3, embedding_dim=models.BIRDNET_V3_EMBEDDING_DIM,
         model_config=models.birdnet_v3_config())
   preset = model_configs.get_preset_model_config(model_key)
-  return preset.load_model(), embed.ModelConfig(
+  return models.fix_silent_windows(preset.load_model()), embed.ModelConfig(
       model_key=preset.model_key, embedding_dim=preset.embedding_dim,
       model_config=preset.model_config)
 

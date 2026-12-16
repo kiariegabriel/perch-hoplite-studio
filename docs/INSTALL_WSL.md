@@ -81,7 +81,8 @@ This creates `.venv` inside the folder with exactly the package versions in
 Your browser opens Studio (on WSL the Windows browser). The address is printed
 in the Ubuntu window ("Perch Hoplite Studio is running at …"), usually
 http://localhost:8765; if the browser does not open, type that address in
-Chrome/Edge. Keep the window open; **Ctrl+C** stops Studio.
+Chrome/Edge. Keep the window open; **Ctrl+C** stops Studio (a running
+embedding is stopped and saved first; start it again later to continue).
 
 Shortcut (once):
 

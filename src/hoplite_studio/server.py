@@ -6,11 +6,14 @@ all DB access goes through a lock, so a small team can label concurrently.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import importlib.resources
 import pathlib
 import re
 import threading
-from typing import Any, Literal
+import time
+from typing import Any, Callable, Literal
 
 import fastapi
 from fastapi import responses, staticfiles
@@ -101,6 +104,44 @@ class Studio:
       self.ready = schema.is_studio_db(self.db)
       if self.ready:
         self._load_labels()
+
+  def shutdown(self, say: Callable[[str], None] = print, wait_s: float = 120.0) -> list[Any]:
+    """Studio is closing (Ctrl+C): stop running jobs the way their Stop
+    button does, let them save, then save and close the database.
+
+    Labels are saved as they are made, but an embedding run is only saved at
+    its end, when stopped, and every 128 batches by Hoplite: without this,
+    Ctrl+C could lose up to 4,096 chunks of embedding work.
+    Returns the jobs that did not stop within wait_s.
+    """
+    say('Closing Perch Hoplite Studio…')
+    running = [j for j in self.jobs.list() if j.status == 'running']
+    for job in running:
+      job.cancel_requested = True
+      if job.kind == 'embed':
+        say('An embedding job is running: stopping it and saving what is done so far…')
+      elif job.kind == 'inference':
+        say('A classifier run is running: stopping it (its CSV file will be incomplete).')
+    deadline = time.time() + wait_s
+    while any(j.status == 'running' for j in running) and time.time() < deadline:
+      time.sleep(0.2)
+    stuck = [j for j in running if j.status == 'running']
+    for job in running:
+      if job.kind == 'embed' and job not in stuck:
+        say('Embedding saved. Start the same embedding again to continue where it stopped.')
+    for job in stuck:
+      say(f'"{job.description}" did not stop within {wait_s:.0f} s; work since its last save '
+          'may be lost (running it again redoes it).')
+    with self.lock:
+      if self.db is not None:
+        try:
+          self.db.commit()
+        except Exception:  # pylint: disable=broad-except
+          pass
+      self.close()
+    if not stuck:
+      say('Everything is saved.')
+    return stuck
 
   def close(self) -> None:
     """Closes the open DB (caller holds self.lock)."""
@@ -359,8 +400,15 @@ def review_entries(body: ReviewIn, studio: Studio) -> list[reviews.SoundEntry]:
 
 def create_app(db_path: str | None = None,
                audio_root: str | None = None) -> fastapi.FastAPI:
-  app = fastapi.FastAPI(title='Perch Hoplite Studio', version=__version__)
   studio = Studio(audio_root=audio_root)
+
+  @contextlib.asynccontextmanager
+  async def lifespan(_app):
+    yield
+    # Ctrl+C (or the server stopping): save before the process ends.
+    await asyncio.to_thread(studio.shutdown)
+
+  app = fastapi.FastAPI(title='Perch Hoplite Studio', version=__version__, lifespan=lifespan)
   app.state.studio = studio
   if db_path:
     studio.open(db_path)

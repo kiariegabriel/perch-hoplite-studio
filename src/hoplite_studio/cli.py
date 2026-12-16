@@ -160,7 +160,13 @@ def _serve(args: argparse.Namespace) -> int:
   if not args.no_browser:
     threading.Timer(1.5, lambda: open_browser(url, webbrowser.open)).start()
   config = uvicorn.Config(app, host=args.host, port=port, log_level='warning')
-  uvicorn.Server(config).run(sockets=[sock])
+  try:
+    # Ctrl+C: uvicorn shuts down gently (Studio stops running jobs and saves,
+    # see Studio.shutdown), then passes the Ctrl+C on; nothing is left to do.
+    uvicorn.Server(config).run(sockets=[sock])
+  except KeyboardInterrupt:
+    pass
+  print('Perch Hoplite Studio is closed.')
   return 0
 
 

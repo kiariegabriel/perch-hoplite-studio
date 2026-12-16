@@ -323,6 +323,33 @@ def birdnet_v3_config() -> config_dict.ConfigDict:
   })
 
 
+# ------------------------------------------------- Hoplite fix: silence --
+
+
+def _normalize_audio(self, framed_audio: np.ndarray, target_peak: float | None) -> np.ndarray:
+  """Hoplite's EmbeddingModel.normalize_audio, except that a silent window
+  becomes zeros. Hoplite divides with `where=` but no `out=`, so a window
+  whose peak is 0 (digital silence, e.g. a recorder gap) is left as
+  uninitialised memory and gets a garbage embedding (numpy warns: "'where'
+  used without 'out', expect uninitialized memory"). Windows with sound
+  are computed exactly as before."""
+  if target_peak is None:
+    return framed_audio
+  framed_audio = framed_audio.copy()
+  framed_audio -= np.mean(framed_audio, axis=-1, keepdims=True)
+  peak_norm = np.max(np.abs(framed_audio), axis=-1, keepdims=True)
+  framed_audio = np.divide(framed_audio, peak_norm, out=np.zeros_like(framed_audio),
+                           where=(peak_norm > 0.0))
+  return framed_audio * target_peak
+
+
+def fix_silent_windows(model: Any) -> Any:
+  """Applies _normalize_audio to a loaded model (returns the model)."""
+  if isinstance(model, zoo_interface.EmbeddingModel):
+    model.normalize_audio = _normalize_audio.__get__(model)
+  return model
+
+
 # --------------------------------------------------------------- registry --
 
 
