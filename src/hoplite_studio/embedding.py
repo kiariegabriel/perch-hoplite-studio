@@ -29,6 +29,7 @@ from perch_hoplite.agile import embed
 from perch_hoplite.agile import timestamp_resolver as ts_resolver
 from perch_hoplite.agile import source_info
 from perch_hoplite.db import sqlite_usearch_impl
+from perch_hoplite.zoo import zoo_interface
 
 from hoplite_studio import models
 
@@ -308,20 +309,62 @@ class _NoSplitDB:
     return getattr(self._db, name)
 
 
+def frame_count(n_samples: int, window: int, hop: int) -> int:
+  """Windows Hoplite's frame_audio makes of n_samples (a clip shorter than
+  one window is padded to one; an incomplete last window is dropped)."""
+  return 1 if n_samples < window else 1 + (n_samples - window) // hop
+
+
+# Models whose GPU build is compiled (XLA) once per input shape. Perch v2 on
+# an RTX 4060: a new number of windows costs 7.5-10.5 s to compile, a seen
+# one 0.05 s; a folder of recordings of many lengths was mostly compiling.
+PAD_TO_FULL_CHUNK = {'TaxonomyModelTF'}
+
+
 class _OneAtATimeModel:
   """Lets Hoplite's audio threads read files in parallel but run the model
   one call at a time. Benchmarked on an 8 GB RTX 4060 (Perch v2, 6.1 h of
   audio, 60 s chunks): ~100 s and ~2.4 GB this way vs ~170 s and ~5.5 GB with
   Hoplite's 8 concurrent calls, which can also hit RESOURCE_EXHAUSTED when
-  another process (e.g. a notebook) shares the GPU."""
+  another process (e.g. a notebook) shares the GPU.
 
-  def __init__(self, model):
+  With pad_to_s (the chunk length), a Perch-family model gets every chunk
+  padded with silence to a full chunk and only the real windows are kept:
+  one input shape, so one compile. The real windows hold exactly the same
+  samples as without padding.
+  """
+
+  def __init__(self, model, pad_to_s: float | None = None):
     self._model = model
     self._lock = threading.Lock()
+    self._pad = None
+    if pad_to_s and pad_to_s > 0 and type(model).__name__ in PAD_TO_FULL_CHUNK:
+      sr = int(model.sample_rate)
+      window = int(model.window_size_s * sr)
+      hop = int(model.hop_size_s * sr)
+      self._pad = (window, hop, frame_count(int(round(pad_to_s * sr)), window, hop))
 
   def embed(self, audio_array):
     with self._lock:
-      return self._model.embed(audio_array)
+      if self._pad is None:
+        return self._model.embed(audio_array)
+      window, hop, full = self._pad
+      n = frame_count(len(audio_array), window, hop)
+      if n >= full:
+        return self._model.embed(audio_array)
+      import librosa  # pylint: disable=g-import-not-at-top
+      import numpy as np  # pylint: disable=g-import-not-at-top
+      if len(audio_array) < window:   # as frame_audio would: centred in one window
+        audio_array = librosa.util.pad_center(audio_array, size=window)
+      padded = np.zeros(window + (full - 1) * hop, dtype=audio_array.dtype)
+      padded[:len(audio_array)] = audio_array
+      out = self._model.embed(padded)
+      return zoo_interface.InferenceOutputs(
+          embeddings=None if out.embeddings is None else out.embeddings[:n],
+          logits=None if out.logits is None else {k: v[:n] for k, v in out.logits.items()},
+          separated_audio=out.separated_audio,
+          batched=out.batched,
+          frontend=None if out.frontend is None else out.frontend[:n])
 
   def __getattr__(self, name):
     return getattr(self._model, name)
@@ -464,7 +507,7 @@ def run_embedding(
       shard_len_s=shard_len_s),))
   worker = StudioEmbedWorker(
       audio_sources=sources, model_config=model_config, db=_NoSplitDB(db),
-      embedding_model=_OneAtATimeModel(model), audio_worker_threads=audio_threads,
+      embedding_model=_OneAtATimeModel(model, pad_to_s=shard_len_s), audio_worker_threads=audio_threads,
       timestamp_file_pattern=datetime_format or None,
       timestamp_resolver=(_TolerantFilenameTimestamps(db=db, datetime_format=datetime_format)
                           if datetime_format else None),

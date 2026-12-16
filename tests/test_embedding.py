@@ -195,3 +195,53 @@ class EmbeddingTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class PadToFullChunkTest(unittest.TestCase):
+  """Perch-family models get one input shape per run (one XLA compile)."""
+
+  def make_model(self):
+    from perch_hoplite.zoo import zoo_interface
+    import dataclasses
+
+    @dataclasses.dataclass
+    class TaxonomyModelTF(zoo_interface.EmbeddingModel):   # same name as Perch's class
+      window_size_s: float = 5.0
+      hop_size_s: float = 5.0
+      calls: list = dataclasses.field(default_factory=list)
+
+      def embed(self, audio):
+        self.calls.append(len(audio))
+        f = self.frame_audio(audio, self.window_size_s, self.hop_size_s)
+        emb = np.stack([f.mean(-1), f.std(-1), f[:, 0]], -1)[:, None, :]
+        return zoo_interface.InferenceOutputs(
+            embeddings=emb, logits={'label': f[:, :2]}, frontend=f[:, None, :4])
+
+    return TaxonomyModelTF(sample_rate=100)
+
+  def test_one_shape_and_same_windows(self):
+    model = self.make_model()
+    plain = self.make_model()
+    wrapped = embedding._OneAtATimeModel(model, pad_to_s=60.0)
+    rng = np.random.default_rng(0)
+    for seconds in (60.0, 37.3, 51.2, 12.4, 3.0, 5.0, 59.99, 0.7):
+      audio = rng.normal(size=int(seconds * 100)).astype(np.float32)
+      got, want = wrapped.embed(audio), plain.embed(audio)
+      self.assertEqual(got.embeddings.shape, want.embeddings.shape, seconds)
+      np.testing.assert_allclose(got.embeddings, want.embeddings, rtol=1e-6, atol=1e-7)
+      np.testing.assert_allclose(got.logits['label'], want.logits['label'])
+      np.testing.assert_allclose(got.frontend, want.frontend)
+    self.assertEqual(set(model.calls), {6000})   # every call: one full 60 s chunk
+
+  def test_other_models_are_not_padded(self):
+    model = self.make_model()
+    type(model).__name__ = 'BirdNet'
+    wrapped = embedding._OneAtATimeModel(model, pad_to_s=60.0)
+    wrapped.embed(np.zeros(1234, np.float32))
+    self.assertEqual(model.calls, [1234])
+
+  def test_frame_count(self):
+    self.assertEqual(embedding.frame_count(100, 500, 500), 1)    # shorter than a window
+    self.assertEqual(embedding.frame_count(500, 500, 500), 1)
+    self.assertEqual(embedding.frame_count(1499, 500, 500), 2)   # incomplete window dropped
+    self.assertEqual(embedding.frame_count(6000, 500, 500), 12)
