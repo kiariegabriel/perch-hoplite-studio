@@ -117,3 +117,27 @@ class PortTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class CtrlCTest(unittest.TestCase):
+
+  def setUp(self):
+    from hoplite_studio import closing
+    self.closing = closing
+    self.addCleanup(closing.EVENT.clear)
+
+  def test_first_press_says_closing_second_says_now(self):
+    said, passed_on = [], []
+    handle = cli.make_exit_handler(say=said.append)
+    handle(lambda sig, frame: passed_on.append(sig), 2, None)
+    self.assertEqual(said, ['Closing Perch Hoplite Studio…'])
+    self.assertTrue(self.closing.EVENT.is_set())   # "Check files" etc. stop
+    handle(lambda sig, frame: passed_on.append(sig), 2, None)
+    self.assertEqual(said[-1], 'Closing now.')
+    self.assertEqual(passed_on, [2, 2])             # uvicorn still does its part
+
+  def test_ctrl_c_while_starting(self):
+    with mock.patch.object(cli, '_serve_inner', side_effect=KeyboardInterrupt), \
+         mock.patch('builtins.print') as p:
+      self.assertEqual(cli._serve(mock.Mock()), 1)
+    self.assertIn('was not started', p.call_args[0][0])

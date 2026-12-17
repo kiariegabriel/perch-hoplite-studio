@@ -32,6 +32,7 @@ from perch_hoplite.agile import source_info
 from perch_hoplite.db import sqlite_usearch_impl
 from perch_hoplite.zoo import zoo_interface
 
+from hoplite_studio import closing
 from hoplite_studio import models
 
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.ogg', '.aiff', '.aif'}
@@ -87,9 +88,15 @@ def list_audio(base: pathlib.Path, file_glob: str) -> tuple[list[pathlib.Path], 
   """
   skipped: collections.Counter = collections.Counter()
   if file_glob != ALL_AUDIO:
-    return sorted(p for p in base.glob(file_glob) if p.is_file()), skipped
+    files = []
+    for p in base.glob(file_glob):
+      closing.check()
+      if p.is_file():
+        files.append(p)
+    return sorted(files), skipped
   files = []
   for folder, dirs, names in os.walk(base):
+    closing.check()
     dirs[:] = sorted(d for d in dirs if not _hidden(d))
     for n in names:
       if _hidden(n):
@@ -176,6 +183,7 @@ def scan_audio(base_path: str, file_glob: str | None, shard_len_s: float = 60.0,
   probe = files if len(files) <= max_probe else files[::math.ceil(len(files) / max_probe)]
   durations, rates, unreadable = [], collections.Counter(), []
   for p in probe:
+    closing.check()
     try:
       info = sf.info(str(p))
       durations.append(info.duration)

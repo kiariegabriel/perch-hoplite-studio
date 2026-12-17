@@ -131,6 +131,15 @@ class EmbeddingTest(unittest.TestCase):
     self.assertEqual(sorted(s['same_name_groups'][0]),
                      ['site_a/20240808_095018.FLAC', 'site_a/20240808_095018.wav'])
 
+  def test_check_files_stops_when_studio_closes(self):
+    from hoplite_studio import closing
+    self.addCleanup(closing.EVENT.clear)
+    closing.EVENT.set()
+    with self.assertRaises(closing.Closing):
+      embedding.scan_audio(str(self.audio), None)
+    with self.assertRaises(closing.Closing):
+      embedding.scan_audio(str(self.audio), '**/*.wav')
+
   def test_typed_pattern_still_works(self):
     s = embedding.scan_audio(str(self.audio), '**/*.wav')
     self.assertFalse(s['all_audio'])

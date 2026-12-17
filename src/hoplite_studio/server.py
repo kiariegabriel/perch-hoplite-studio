@@ -23,6 +23,7 @@ from perch_hoplite.db import sqlite_usearch_impl
 
 from hoplite_studio import __version__
 from hoplite_studio import agile
+from hoplite_studio import closing
 from hoplite_studio import audio
 from hoplite_studio import jobs as jobs_lib
 from hoplite_studio import label_admin
@@ -79,6 +80,8 @@ class Studio:
     # Cached so per-request checks never touch the DB: Hoplite's DB object
     # shares ONE sqlite cursor, so every DB access must hold self.lock.
     self.ready = False
+    self.shut_down = False   # Studio.shutdown ran
+    self._shutdown_lock = threading.Lock()
     self.open_guards: list = []  # callables(path) that may refuse to open a DB
 
   # -- database ---------------------------------------------------------------
@@ -114,7 +117,16 @@ class Studio:
     Ctrl+C could lose up to 4,096 chunks of embedding work.
     Returns the jobs that did not stop within wait_s.
     """
-    say('Closing Perch Hoplite Studio…')
+    with self._shutdown_lock:   # a 2nd Ctrl+C may call this while it runs: wait, then skip
+      if self.shut_down:   # ran already (lifespan, then the command line's safety call)
+        return []
+      self.shut_down = True
+      return self._shutdown(say, wait_s)
+
+  def _shutdown(self, say, wait_s) -> list[Any]:
+    if not closing.EVENT.is_set():   # the Ctrl+C handler may have said it already
+      say('Closing Perch Hoplite Studio…')
+    closing.EVENT.set()
     running = [j for j in self.jobs.list() if j.status == 'running']
     for job in running:
       job.cancel_requested = True
@@ -412,6 +424,10 @@ def create_app(db_path: str | None = None,
   app.state.studio = studio
   if db_path:
     studio.open(db_path)
+
+  @app.exception_handler(closing.Closing)
+  async def _closing(_, exc: closing.Closing):
+    return responses.JSONResponse({'detail': str(exc)}, status_code=503)
 
   @app.exception_handler(UserError)
   async def _user_error(_, exc: UserError):

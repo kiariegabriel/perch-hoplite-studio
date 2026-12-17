@@ -510,6 +510,27 @@ if __name__ == '__main__':
 class ShutdownTest(unittest.TestCase):
   """Ctrl+C: running jobs are stopped like the Stop button, then saved."""
 
+  def setUp(self):
+    from hoplite_studio import closing
+    self.closing = closing
+    self.addCleanup(closing.EVENT.clear)
+
+  def test_shutdown_runs_once_and_tells_slow_requests(self):
+    studio = server.Studio()
+    said = []
+    studio.shutdown(say=said.append, wait_s=1)
+    self.assertTrue(self.closing.EVENT.is_set())
+    self.assertEqual(studio.shutdown(say=said.append, wait_s=1), [])
+    self.assertEqual(said.count('Closing Perch Hoplite Studio…'), 1)
+
+  def test_requests_during_closing_get_a_plain_answer(self):
+    app = server.create_app()
+    with TestClient(app) as client:
+      self.closing.EVENT.set()
+      r = client.get('/api/fs/list', params={'path': '/'})
+      self.assertEqual(r.status_code, 503)
+      self.assertIn('closing', r.json()['detail'])
+
   def test_running_embedding_is_stopped_and_saved(self):
     studio = server.Studio()
     saved = []

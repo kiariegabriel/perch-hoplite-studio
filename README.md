@@ -114,7 +114,10 @@ pick a model, choose where to save the database, and **Start embedding**.
   to continue (finished chunks are skipped, not re-embedded). Closing Studio
   with **Ctrl+C** does the same: it stops a running embedding, saves it, then
   closes (Hoplite itself only saves every 128 batches, so a hard stop could
-  lose up to 4,096 chunks of work).
+  lose up to 4,096 chunks of work). **One Ctrl+C is enough at any time**: a
+  "Check files" or folder listing in progress stops at once, and Studio never
+  waits more than 10 s for an open request. Pressing again closes at once
+  (still saving the database first).
 * To add more audio later, choose the same database folder and model.
 * Models offered: Perch v2 (default), BirdNET 3.0, BirdNET 2.4, Perch v1,
   SurfPerch, multispecies whale. Without a GPU, Perch v2 embeds at roughly real

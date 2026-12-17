@@ -83,6 +83,8 @@ in the Ubuntu window ("Perch Hoplite Studio is running at …"), usually
 http://localhost:8765; if the browser does not open, type that address in
 Chrome/Edge. Keep the window open; **Ctrl+C** stops Studio (a running
 embedding is stopped and saved first; start it again later to continue).
+One press is enough, whatever Studio is doing; it says "Closing Perch
+Hoplite Studio…" at once and closes within a few seconds.
 
 Shortcut (once):
 

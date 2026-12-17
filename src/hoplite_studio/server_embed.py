@@ -10,6 +10,7 @@ import fastapi
 import pydantic
 
 from hoplite_studio import agile
+from hoplite_studio import closing
 from hoplite_studio import embedding
 from hoplite_studio import jobs as jobs_lib
 
@@ -92,6 +93,7 @@ def register(app: fastapi.FastAPI, studio: Any, user_error: type[Exception]) -> 
       raise user_error(f'No permission to open {p}', 403) from e
     dirs, n_audio, audio_files = [], 0, []
     for e in entries:
+      closing.check()
       if e.name.startswith('.'):
         continue
       try:
