@@ -116,6 +116,17 @@ then undo them (`git status` shows them; `git restore <file>` undoes one).
 * To use a database made on another computer: copy the whole database folder
   (it contains `hoplite.sqlite` and `usearch.index`), open it in Studio, and if
   the audio is in a different place, set it under **Database → Audio folder**.
+* Keep **databases** in Ubuntu's own folders (e.g. `~/dbs/`), even when the
+  audio stays on `/mnt/...`: a database is read and written in many small
+  pieces, which is slow on `/mnt`, and its file locking is less reliable there.
+* **While a database is being embedded** its folder contains
+  `EMBEDDING_IN_PROGRESS.txt`. Until that file is gone, do not open the
+  database anywhere else: not in a Hoplite notebook or script, and not in a
+  second Studio. Every Studio refuses to open it or embed into it while the
+  file is there (it says which run is writing it). The file is removed when
+  the run finishes, is stopped, or Studio is closed with Ctrl+C. If the
+  computer crashed or the Ubuntu window was closed during a run, the leftover
+  file is ignored automatically; you may also delete it.
 * Databases, audio, classifiers and CSV results are never part of the GitHub
   repository; share them separately.
 
@@ -132,6 +143,7 @@ then undo them (`git status` shows them; `git restore <file>` undoes one).
 | Terminal shows `[cudnn_frontend] Error: No execution plans support the graph` | harmless when Studio then prints "BirdNET 3.0 is using the GPU: its results matched the CPU exactly". If it prints "is using the CPU", embeddings are still correct (made on the CPU), only slower |
 | Task Manager shows the NVIDIA GPU at 0% while embedding | its default graph shows 3D graphics, not computing: pick "Cuda" or "Compute" in one of the GPU graph's menus. The embedding result line says "on the GPU" or "on the CPU" |
 | Browser shows the old page after an update | reload once with **Ctrl+Shift+R** |
+| "This database is being embedded right now" when opening a database | an embedding run (in this or another Studio) is writing it: wait until it finishes, or stop it in the Embed audio tab of the Studio running it. If no run is going on, the leftover `EMBEDDING_IN_PROGRESS.txt` is ignored on its own; restarting Studio or deleting that file also clears it |
 | Something odd after Windows sleep | `wsl --shutdown` in PowerShell, reopen Ubuntu, start Studio again |
 
 ## Without GitHub access
