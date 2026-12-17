@@ -418,8 +418,8 @@
         <button class="browse" data-target="em-base" data-title="Choose the folder with your recordings">Browse…</button>
       </div>
       <div class="row">
-        <label class="grow">Which files <span class="hint">(found automatically; <code>*</code> = any name, one <code>*/</code> per subfolder level; case-sensitive)</span>
-          <input id="em-glob" type="text" placeholder="e.g. */*.wav" autocomplete="off"></label>
+        <label class="grow">Which files <span class="hint">(leave empty for all audio files — .wav, .flac, .mp3, .ogg, .aiff in any letter case — in this folder and every subfolder; or type a pattern: <code>*</code> = any name, <code>**/</code> = any subfolder depth; a typed pattern is case-sensitive)</span>
+          <input id="em-glob" type="text" placeholder="all audio files, all subfolders" autocomplete="off"></label>
         <button id="em-scan" class="primary">Check files</button>
       </div>
       <div id="em-scan-msg" class="msg"></div>

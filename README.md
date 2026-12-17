@@ -93,8 +93,20 @@ How answers become training labels (differs from the Hoplite notebook):
 ## Embed audio tab
 
 Choose the folder with the recordings (**Browse…**), press **Check files**
-(finds the file pattern, counts files/hours, detects dates in file names),
+(counts files/hours per file type, detects dates in file names),
 pick a model, choose where to save the database, and **Start embedding**.
+
+* **Which files:** leave it empty to embed **all audio files** (.wav, .flac,
+  .mp3, .ogg, .aiff, in any letter case: `.wav`, `.WAV`, `.Wav`) in the folder
+  and **every subfolder, at any depth**. Other files (.txt, .csv, images, and
+  types Studio cannot read such as .m4a) are left out and listed; hidden files
+  (names starting with `.`, e.g. macOS `._REC001.WAV` copies) are always left
+  out. Each file is stored by its path inside the chosen folder
+  (`site_A/2024-03/REC001.WAV`). A recording present in two types
+  (`REC001.WAV` and `REC001.flac`) is flagged, since both would be embedded.
+  To narrow down, type a pattern instead: `*` = any name, `**/` = any
+  subfolder depth, e.g. `**/*.flac` or `site_A/*.WAV`; a typed pattern is
+  case-sensitive.
 
 * **Deployments = first-level subfolders** of the chosen folder, so choose
   the folder whose subfolders are your sites/recorders.

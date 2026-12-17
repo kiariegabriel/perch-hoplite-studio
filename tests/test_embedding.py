@@ -72,8 +72,11 @@ class EmbeddingTest(unittest.TestCase):
 
   def test_scan(self):
     s = embedding.scan_audio(str(self.audio), None)
-    self.assertEqual(s['file_glob'], '*/*.wav')
+    self.assertEqual(s['file_glob'], embedding.ALL_AUDIO)
+    self.assertTrue(s['all_audio'])
     self.assertEqual(s['n_files'], 3)
+    self.assertEqual(s['file_types'], {'.wav': 3})
+    self.assertEqual(s['skipped_types'], {'.txt': 1})   # notes.txt
     self.assertEqual(s['deployments'], {'site_b': 2, 'site_a': 1})
     self.assertEqual(s['datetime_format'], '%Y%m%d_%H%M%S')
     self.assertEqual(s['n_unreadable_probed'], 1)
@@ -86,12 +89,52 @@ class EmbeddingTest(unittest.TestCase):
   def test_scan_errors(self):
     with self.assertRaisesRegex(embedding.EmbedError, 'Folder not found'):
       embedding.scan_audio(str(self.root / 'nope'), None)
-    with self.assertRaisesRegex(embedding.EmbedError, 'Try "\\*/\\*.wav"'):
-      embedding.scan_audio(str(self.audio), '*/*.WAV')  # wrong case
+    with self.assertRaisesRegex(embedding.EmbedError, 'case-sensitive'):
+      embedding.scan_audio(str(self.audio), '*/*.WAV')  # a typed pattern keeps its case
     empty = self.root / 'empty'
     empty.mkdir()
     with self.assertRaisesRegex(embedding.EmbedError, 'No audio files'):
       embedding.scan_audio(str(empty), None)
+
+  def test_all_audio_any_case_type_and_depth(self):
+    tone = 0.01 * np.random.default_rng(1).normal(size=10 * SR).astype(np.float32)
+    for rel, fmt in (('top.WAV', 'WAV'), ('site_a/deep/er/x.Wav', 'WAV'),
+                     ('site_c/y.flac', 'FLAC'), ('site_c/z.OGG', 'OGG')):
+      (self.audio / rel).parent.mkdir(parents=True, exist_ok=True)
+      sf.write(self.audio / rel, tone, SR, format=fmt)
+    (self.audio / 'site_c' / '._y.flac').write_bytes(b'macOS metadata')   # hidden
+    (self.audio / '.Trashes').mkdir()
+    sf.write(self.audio / '.Trashes' / 'old.wav', tone, SR)              # hidden folder
+    (self.audio / 'site_c' / 'phone.m4a').write_bytes(b'unsupported')
+    s = embedding.scan_audio(str(self.audio), None)
+    self.assertEqual(s['n_files'], 7)
+    self.assertEqual(s['file_types'], {'.wav': 3, '.WAV': 1, '.Wav': 1, '.flac': 1, '.OGG': 1})
+    self.assertEqual(s['skipped_types'], {'.txt': 1, '.m4a': 1})
+    self.assertEqual(s['n_same_name_groups'], 0)
+    res, _ = self.run_embed()
+    db = sqlite_usearch_impl.SQLiteUSearchDB.create(self.db_path)
+    names = {r.filename for r in db.get_all_recordings()}
+    self.assertIn('site_a/deep/er/x.Wav', names)
+    self.assertIn('top.WAV', names)
+    self.assertNotIn('site_c/._y.flac', names)
+    self.assertEqual(res['windows_in_db'], 160 + 4 * 10)
+    self.assertEqual(res['files_without_embeddings'], ['site_b/20240808_110000.wav'])  # corrupt
+    # Re-running finds everything already embedded.
+    res2, progress = self.run_embed()
+    self.assertEqual(progress.embedded, 0)
+    self.assertEqual(res2['windows_in_db'], 200)
+
+  def test_same_recording_in_two_types_is_flagged(self):
+    sf.write(self.audio / 'site_a' / '20240808_095018.FLAC', np.zeros(SR, np.float32), SR, format='FLAC')
+    s = embedding.scan_audio(str(self.audio), None)
+    self.assertEqual(s['n_same_name_groups'], 1)
+    self.assertEqual(sorted(s['same_name_groups'][0]),
+                     ['site_a/20240808_095018.FLAC', 'site_a/20240808_095018.wav'])
+
+  def test_typed_pattern_still_works(self):
+    s = embedding.scan_audio(str(self.audio), '**/*.wav')
+    self.assertFalse(s['all_audio'])
+    self.assertEqual(s['n_files'], 3)
 
   def test_datetime_detection(self):
     self.assertEqual(embedding.detect_datetime_format(['20240808_095018', '20250101_000000'])[0],

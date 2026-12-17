@@ -180,7 +180,7 @@ async function emScan() {
       shard_len_s: Number($('em-shard').value) || 60 } })).json();
     em.scan = s;
     $('em-base').value = s.base_path;   // normalised by the server (e.g. ~ expanded)
-    $('em-glob').value = s.file_glob;
+    $('em-glob').value = s.all_audio ? '' : s.file_glob;   // empty box = all audio files
     if (!em.userSet.dataset || !$('em-dataset').value.trim()) $('em-dataset').value = s.default_dataset_name;
     if (!em.userSet.db || !$('em-db').value.trim()) {
       $('em-db').value = `${parentOf(s.base_path)}/${$('em-dataset').value.trim()}_db`;
@@ -212,6 +212,15 @@ function emRenderScan(s) {
       el('tr', {}, el('td', { text: d }), el('td', { class: 'hint', text: `${n} files` }))))),
     el('div', { class: 'hint small' }, el('span', { text: 'Examples:' }),
       el('ul', { class: 'mono' }, ...s.examples.slice(0, 3).map((x) => el('li', { text: x })))),
+    el('p', { class: 'small', text: (s.all_audio ? 'All audio files in all subfolders: ' : `Files matching ${s.file_glob}: `)
+      + Object.entries(s.file_types).map(([t, n]) => `${n.toLocaleString()} ${t}`).join(' · ') }),
+    s.n_skipped ? el('p', { class: 'hint small', text:
+      `Not audio, or a type Studio cannot read, so left out: ${s.n_skipped.toLocaleString()} file(s) (`
+      + Object.entries(s.skipped_types).map(([t, n]) => `${n.toLocaleString()} ${t}`).join(', ')
+      + '). Convert any recordings among them (e.g. .m4a) to .wav or .flac to include them. Hidden files (names starting with ".") are always left out.' }) : null,
+    s.n_same_name_groups ? el('p', { class: 'warn', text:
+      `⚠ ${s.n_same_name_groups} recording(s) exist in more than one type, e.g. ${s.same_name_groups[0].join(' and ')}. `
+      + 'Both copies would be embedded, so searches would show each sound twice. Move or delete one copy, or type a pattern in "Which files" (e.g. **/*.flac).' }) : null,
     s.datetime_format ? el('p', { class: 'small', text:
       `✓ Recording dates/times can be read from the file names (${Math.round(s.datetime_match * 100)}% match ${s.datetime_format}).` }) : null,
     s.n_unreadable_probed ? el('p', { class: 'warn', text:
@@ -250,7 +259,7 @@ $('em-start').addEventListener('click', async () => {
   const msg = $('em-start-msg');
   // The scan must match what is in the boxes now (the user may have edited them).
   if (!em.scan || em.scan.base_path !== $('em-base').value.trim()
-      || em.scan.file_glob !== $('em-glob').value.trim()) {
+      || (em.scan.all_audio ? '' : em.scan.file_glob) !== $('em-glob').value.trim()) {
     showMsg(msg, 'Press "Check files" first (step 1).', 'error');
     return;
   }

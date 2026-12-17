@@ -18,6 +18,7 @@ import collections
 import dataclasses
 import datetime as dt
 import math
+import os
 import pathlib
 import re
 import threading
@@ -34,6 +35,12 @@ from perch_hoplite.zoo import zoo_interface
 from hoplite_studio import models
 
 AUDIO_EXTENSIONS = {'.wav', '.flac', '.mp3', '.ogg', '.aiff', '.aif'}
+
+# "Which files" value meaning: every audio file (AUDIO_EXTENSIONS, any letter
+# case) in the folder and all its subfolders, skipping hidden files/folders.
+# It is also a valid glob, so Hoplite tools that re-read the stored config
+# still find the files (they skip what they cannot read).
+ALL_AUDIO = '**/*'
 
 # Models offered in the GUI: each was loaded and run on this setup.
 MODELS = [
@@ -67,27 +74,40 @@ class EmbedError(ValueError):
 # ----------------------------------------------------------------- scanning --
 
 
-def suggest_glob(base: pathlib.Path, max_depth: int = 4, max_files: int = 20000) -> str | None:
-  """Most common (depth, extension) of audio files under base, as a glob."""
-  counts: collections.Counter = collections.Counter()
-  seen = 0
-  stack = [(base, 0)]
-  while stack and seen < max_files:
-    folder, depth = stack.pop()
-    try:
-      entries = list(folder.iterdir())
-    except OSError:
-      continue
-    for e in entries:
-      if e.is_dir() and depth < max_depth and not e.name.startswith('.'):
-        stack.append((e, depth + 1))
-      elif e.suffix.lower() in AUDIO_EXTENSIONS:
-        counts[(depth, e.suffix)] += 1
-        seen += 1
-  if not counts:
-    return None
-  (depth, ext), _ = counts.most_common(1)[0]
-  return '/'.join(['*'] * depth + [f'*{ext}'])
+def _hidden(name: str) -> bool:
+  # '.Trashes', '._REC001.WAV' (macOS copies on exFAT drives), '.git', ...
+  return name.startswith('.')
+
+
+def list_audio(base: pathlib.Path, file_glob: str) -> tuple[list[pathlib.Path], collections.Counter]:
+  """Files to embed, sorted, and a Counter of skipped non-audio extensions.
+
+  ALL_AUDIO walks every folder level and keeps audio files whatever the case
+  of their extension (.wav, .WAV, .Wav); any other pattern is used as typed.
+  """
+  skipped: collections.Counter = collections.Counter()
+  if file_glob != ALL_AUDIO:
+    return sorted(p for p in base.glob(file_glob) if p.is_file()), skipped
+  files = []
+  for folder, dirs, names in os.walk(base):
+    dirs[:] = sorted(d for d in dirs if not _hidden(d))
+    for n in names:
+      if _hidden(n):
+        continue
+      ext = os.path.splitext(n)[1].lower()
+      if ext in AUDIO_EXTENSIONS:
+        files.append(pathlib.Path(folder) / n)
+      else:
+        skipped[ext or '(no extension)'] += 1
+  return sorted(files), skipped
+
+
+def same_name_different_type(base: pathlib.Path, files: list[pathlib.Path]) -> list[list[str]]:
+  """Groups like [site/REC1.WAV, site/REC1.flac]: probably one recording twice."""
+  groups = collections.defaultdict(list)
+  for p in files:
+    groups[str(p.relative_to(base).with_suffix('')).lower()].append(str(p.relative_to(base)))
+  return [g for g in groups.values() if len(g) > 1]
 
 
 GENERIC_FOLDER_NAMES = {'data', 'audio', 'recordings', 'raw', 'wav', 'wavs', 'sound', 'sounds'}
@@ -100,6 +120,10 @@ def default_dataset_name(base: pathlib.Path) -> str:
   if name.lower() in GENERIC_FOLDER_NAMES and base.parent.name:
     name = base.parent.name
   return re.sub(r'[^A-Za-z0-9_-]+', '_', name).strip('_') or 'dataset'
+
+
+def _counts_text(c) -> str:
+  return ', '.join(f'{n:,} {k}' for k, n in c.most_common(6))
 
 
 def _matches(stem: str, fmt: str) -> bool:
@@ -139,16 +163,16 @@ def scan_audio(base_path: str, file_glob: str | None, shard_len_s: float = 60.0,
   base = pathlib.Path(base_path.strip()).expanduser()
   if not base.is_dir():
     raise EmbedError(f'Folder not found: {base}')
-  suggested = suggest_glob(base)
-  glob = (file_glob or '').strip() or suggested
-  if not glob:
-    raise EmbedError('No audio files (.wav, .flac, .mp3, .ogg) were found in this folder '
-                     'or its subfolders.')
-  files = sorted(p for p in base.glob(glob) if p.is_file())
+  glob = (file_glob or '').strip() or ALL_AUDIO
+  files, skipped = list_audio(base, glob)
   if not files:
-    raise EmbedError(f'No files match "{glob}" in {base}. '
-                     + (f'Try "{suggested}".' if suggested and suggested != glob else
-                        'Note that the pattern is case-sensitive (.WAV is not .wav).'))
+    if glob == ALL_AUDIO:
+      raise EmbedError('No audio files (.wav, .flac, .mp3, .ogg, .aiff) were found in this '
+                       'folder or its subfolders.'
+                       + (f' Other files found: {_counts_text(skipped)}.' if skipped else ''))
+    raise EmbedError(f'No files match "{glob}" in {base}. Leave "Which files" empty to use '
+                     'all audio files. Note that a typed pattern is case-sensitive '
+                     '(.WAV is not .wav).')
   probe = files if len(files) <= max_probe else files[::math.ceil(len(files) / max_probe)]
   durations, rates, unreadable = [], collections.Counter(), []
   for p in probe:
@@ -166,7 +190,11 @@ def scan_audio(base_path: str, file_glob: str | None, shard_len_s: float = 60.0,
       for p in files)
   fmt, frac = detect_datetime_format([p.stem for p in probe[:500]])
   return {
-      'base_path': str(base), 'file_glob': glob, 'suggested_glob': suggested,
+      'base_path': str(base), 'file_glob': glob, 'all_audio': glob == ALL_AUDIO,
+      'file_types': dict(collections.Counter(p.suffix for p in files).most_common()),
+      'skipped_types': dict(skipped.most_common(10)), 'n_skipped': sum(skipped.values()),
+      'same_name_groups': (dups := same_name_different_type(base, files))[:10],
+      'n_same_name_groups': len(dups),
       'n_files': len(files), 'estimated': len(probe) < len(files),
       'total_hours': round(total_s / 3600, 2), 'n_chunks': int(round(chunks)),
       'sample_rates': {str(k): v for k, v in rates.most_common()},
@@ -271,10 +299,49 @@ class _ProgressSources(source_info.AudioSources):
 
   progress: Progress | None = None
   already_done: set[tuple[str, int]] | None = None
+  file_list: list[pathlib.Path] | None = None   # ALL_AUDIO: Studio's own file list...
+  file_list_dataset: str | None = None          # ...for this dataset only
+
+  def _listed_sources(self, target_dataset_name=None) -> Iterator[source_info.SourceId]:
+    """Hoplite's iterate_all_sources, but over file_list instead of a glob.
+
+    Hoplite keeps one glob per dataset, and no single glob can say "audio
+    files of any type and letter case". Sharding follows Hoplite exactly.
+    """
+    for g in self.audio_globs:
+      if target_dataset_name is not None and g.dataset_name != target_dataset_name:
+        continue
+      if g.dataset_name != self.file_list_dataset:
+        # Another dataset already in the DB: Hoplite's own glob as usual.
+        yield from super().iterate_all_sources(g.dataset_name)
+        continue
+      base = pathlib.Path(g.base_path)
+      for path in self.file_list:
+        file_id = path.relative_to(base).as_posix()
+        audio_len_s, sample_rate_hz = self._get_audio_len_s_and_sample_rate_hz(path)
+        if g.shard_len_s is None:
+          yield source_info.SourceId(dataset_name=g.dataset_name, file_id=file_id, offset_s=0,
+                                     shard_len_s=-1, filepath=path.as_posix(),
+                                     sample_rate_hz=sample_rate_hz)
+          continue
+        if audio_len_s <= 0:
+          continue
+        shard = 0
+        while g.max_shards_per_file is None or shard < g.max_shards_per_file:
+          offset_s = shard * g.shard_len_s
+          if offset_s >= audio_len_s or (offset_s + g.shard_len_s > audio_len_s
+                                         and audio_len_s - offset_s < g.min_audio_len_s):
+            break
+          yield source_info.SourceId(dataset_name=g.dataset_name, file_id=file_id,
+                                     offset_s=offset_s, shard_len_s=g.shard_len_s,
+                                     filepath=path.as_posix(), sample_rate_hz=sample_rate_hz)
+          shard += 1
 
   def iterate_all_sources(self, target_dataset_name=None) -> Iterator[source_info.SourceId]:
     p = self.progress
-    for s in super().iterate_all_sources(target_dataset_name):
+    sources = (self._listed_sources(target_dataset_name) if self.file_list is not None
+               else super().iterate_all_sources(target_dataset_name))
+    for s in sources:
       if p is None or p.phase != 'embedding':
         yield s
         continue
@@ -386,7 +453,9 @@ class StudioEmbedWorker(embed.EmbedWorker):
   """EmbedWorker that keeps our progress-reporting AudioSources and records
   unreadable files instead of only logging them."""
 
-  def __init__(self, *args, progress: Progress, already_done=None, **kwargs):
+  def __init__(self, *args, progress: Progress, already_done=None, file_list=None, **kwargs):
+    # file_list: (files, dataset_name) when embedding ALL_AUDIO.
+    self._file_list = file_list
     self._progress = progress
     self._already_done = already_done
     super().__init__(*args, **kwargs)
@@ -396,6 +465,7 @@ class StudioEmbedWorker(embed.EmbedWorker):
     wrapped = _ProgressSources(audio_globs=tuple(self.audio_sources.audio_globs))
     wrapped.progress = self._progress
     wrapped.already_done = self._already_done
+    wrapped.file_list, wrapped.file_list_dataset = self._file_list or (None, None)
     self.audio_sources = wrapped
 
   def _update_audio_sources(self):
@@ -467,7 +537,7 @@ def run_embedding(
   if datetime_format:
     # Check before the slow model loading: a format that matches no file name
     # is a mistake; one that matches only some is fine (others get no date).
-    stems = [p.stem for p in base.glob(file_glob) if p.is_file()]
+    stems = [p.stem for p in list_audio(base, file_glob)[0]]
     n_without_date = sum(1 for st in stems if not _matches(st, datetime_format))
     if stems and n_without_date == len(stems):
       raise EmbedError(
@@ -511,7 +581,8 @@ def run_embedding(
       timestamp_file_pattern=datetime_format or None,
       timestamp_resolver=(_TolerantFilenameTimestamps(db=db, datetime_format=datetime_format)
                           if datetime_format else None),
-      progress=progress, already_done=already)
+      progress=progress, already_done=already,
+      file_list=((list_audio(base, file_glob)[0], dataset_name) if file_glob == ALL_AUDIO else None))
   stopped = False
   try:
     # Stop takes effect between batches (32 chunks of audio by default).
@@ -540,8 +611,8 @@ def run_embedding(
   # min_audio_len_s): matched by the pattern but with no embeddings.
   embedded_files = {f for f, _ in chunks_already_embedded(db, dataset_name, shard_len_s)}
   missing = [] if stopped else sorted(
-      str(p.relative_to(base)) for p in base.glob(file_glob)
-      if p.is_file() and str(p.relative_to(base)) not in embedded_files)
+      str(p.relative_to(base)) for p in list_audio(base, file_glob)[0]
+      if str(p.relative_to(base)) not in embedded_files)
   db.db.close()
   return {'db_path': str(out), 'stopped': stopped, 'windows_in_db': n,
           'chunks_embedded': progress.embedded, 'chunks_skipped': progress.skipped,
