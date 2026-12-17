@@ -55,6 +55,7 @@ input.num { width: 80px; }
 input.time { width: 72px; text-align: right; }
 input.invalid { border-color: var(--bad); background: #fff5f5; }
 button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.55; }
 button:hover:not(:disabled) { border-color: var(--accent); }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.link { border: 0; background: none; color: var(--accent); padding: 4px 0; }

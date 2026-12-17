@@ -292,30 +292,45 @@ function emWatch(id) {
   $('em-job-card').hidden = false;
   $('em-job-result').replaceChildren();
   $('em-stop').hidden = false;
+  $('em-stop').disabled = false;   // a new job always starts with a working Stop
   $('em-start').disabled = true;
   $('em-stop').onclick = async () => {
     $('em-stop').disabled = true;
     $('em-job-msg').textContent = 'Stopping after the current batch…';
-    try { await api(`/api/jobs/${id}/cancel`, { method: 'POST' }); } catch (_) { /* ignore */ }
+    try { await api(`/api/jobs/${id}/cancel`, { method: 'POST' }); } catch (_) {
+      $('em-stop').disabled = false;   // the request did not get through: let the user try again
+    }
   };
+  let failures = 0;
   const poll = async () => {
     let job;
-    try { job = await (await api(`/api/jobs/${id}`)).json(); } catch (e) {
-      clearInterval(em.jobTimer); $('em-job-msg').textContent = e.message; $('em-start').disabled = false; return;
+    try { job = await (await api(`/api/jobs/${id}`)).json(); failures = 0; } catch (e) {
+      // One failed check (Studio busy saving, a network hiccup) must not end
+      // the watching: the job keeps running and the buttons would stay stuck.
+      failures += 1;
+      if (failures < 30) { $('em-job-msg').textContent = `No answer from Studio; trying again… (${e.message})`; return; }
+      clearInterval(em.jobTimer); em.running = false;
+      $('em-job-msg').textContent = `Lost contact with Studio (${e.message}). Reload the page to see the job again.`;
+      $('em-start').disabled = false; $('em-stop').disabled = false;
+      return;
     }
     $('em-job-desc').textContent = job.description;
     $('em-job-bar').style.width = `${Math.round(job.progress * 100)}%`;
     $('em-job-pct').textContent = `${Math.round(job.progress * 100)}% · ${fmtDuration(job.elapsed_s)}`;
     if (job.status === 'running') {
-      if (!job.cancel_requested) $('em-job-msg').textContent = job.message || 'Starting… (loading the model can take a minute)';
+      // The server says whether a stop was asked for (also after a reload).
+      $('em-stop').disabled = !!job.cancel_requested;
+      $('em-job-msg').textContent = job.cancel_requested
+        ? `Stopping: finishing the audio already being read, then saving (can take a minute or two on a slow drive)… ${job.message || ''}`
+        : (job.message || 'Starting… (loading the model can take a minute)');
       return;
     }
     clearInterval(em.jobTimer);
     em.running = false;
     $('em-start').disabled = false;
     $('em-stop').hidden = true;
-    emCheck();
     $('em-stop').disabled = false;
+    emCheck();
     emShowResult(job);
   };
   em.jobTimer = setInterval(poll, 1000);
