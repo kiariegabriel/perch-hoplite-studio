@@ -406,18 +406,103 @@ class _ProgressSources(source_info.AudioSources):
 
 
 class _NoSplitDB:
-  """Delegates to a DB but makes thread_split() return the same DB.
+  """Delegates to a DB but makes thread_split() return the same DB, and
+  checks for duplicate windows quickly.
 
   Hoplite's EmbedWorker opens a DB copy per audio thread and never uses it
   (all writes go through the main DB); each copy would load the full vector
   index into memory.
+
+  Duplicate check: for recordings already in the DB (every recording after a
+  Stop/Start, because Hoplite registers all recordings when a run starts),
+  Hoplite writes with handle_duplicates='skip', which asks SQLite, for EVERY
+  new window, to run a Python comparison on every stored window of that
+  recording (up to 1,200 per hour of 3 s windows), holding Python's lock
+  meanwhile. That made writes ~50x slower (391 vs ~20,000 chunks/min) and
+  starved the GPU (WSL run: ~110 chunks/min). Here a recording's windows are
+  read once (one indexed query) and compared in numpy, with Hoplite's rule:
+  same recording, every offset within 1e-6 (np.allclose, rtol=0, atol=1e-6),
+  the first match in the DB's order wins. Same windows skipped, same ids.
   """
+
+  CACHED_RECORDINGS = 16
 
   def __init__(self, db):
     self._db = db
+    # recording_id -> (window ids, offsets as an (n, k) float64 array)
+    self._known: collections.OrderedDict = collections.OrderedDict()
+    self.recordings_read = 0   # one query per recording (tests, diagnostics)
 
   def thread_split(self):
     return self._db
+
+  def _windows_of(self, recording_id):
+    import numpy as np  # pylint: disable=g-import-not-at-top
+
+    if recording_id in self._known:
+      self._known.move_to_end(recording_id)
+      return self._known[recording_id]
+    wins = self._db.get_all_windows(filter=config_dict.create(eq=dict(recording_id=recording_id)))
+    self.recordings_read += 1
+    ids = [w.id for w in wins]
+    offs = [np.asarray(w.offsets, np.float64) for w in wins]
+    entry = [ids, offs]
+    self._known[recording_id] = entry
+    while len(self._known) > self.CACHED_RECORDINGS:
+      self._known.popitem(last=False)
+    return entry
+
+  def insert_windows_batch(self, windows_batch, embeddings_batch=None, handle_duplicates='error'):
+    import numpy as np  # pylint: disable=g-import-not-at-top
+
+    if handle_duplicates != 'skip':
+      ids = self._db.insert_windows_batch(windows_batch, embeddings_batch,
+                                          handle_duplicates=handle_duplicates)
+      for w, wid in zip(windows_batch, ids):   # keep known recordings up to date
+        if w['recording_id'] in self._known:
+          entry = self._known[w['recording_id']]
+          entry[0].append(wid)
+          entry[1].append(np.asarray(w['offsets'], np.float64))
+      return ids
+    if embeddings_batch is not None:
+      self._db._vector_store.validate_embedding(embeddings_batch)  # pylint: disable=protected-access
+    # As Hoplite: duplicates inside the batch itself are an error.
+    for i in range(len(windows_batch)):
+      for j in range(i + 1, len(windows_batch)):
+        if (windows_batch[i]['recording_id'] == windows_batch[j]['recording_id']
+            and np.allclose(windows_batch[i]['offsets'], windows_batch[j]['offsets'],
+                            rtol=0.0, atol=1e-6)):
+          raise RuntimeError(
+              'Duplicates found in `windows_batch`, but this use case is not supported '
+              f'unless `handle_duplicates` is set to "allow" (handle_duplicates = "skip").')
+    window_ids = [-1] * len(windows_batch)
+    keep = []
+    for idx, w in enumerate(windows_batch):
+      ids, offs = self._windows_of(w['recording_id'])
+      target = np.asarray(w['offsets'], np.float64)
+      match = None
+      if offs:
+        same_len = [k for k, o in enumerate(offs) if o.shape == target.shape]
+        if same_len:
+          stacked = np.stack([offs[k] for k in same_len])
+          hits = np.flatnonzero(np.all(np.abs(stacked - target) <= 1e-6, axis=1))
+          if hits.size:
+            match = ids[same_len[hits[0]]]
+      if match is None:
+        keep.append(idx)
+      else:
+        window_ids[idx] = match
+    if keep:
+      new_ids = self._db.insert_windows_batch(
+          [windows_batch[i] for i in keep],
+          None if embeddings_batch is None else embeddings_batch[keep],
+          handle_duplicates='allow')
+      for i, wid in zip(keep, new_ids):
+        window_ids[i] = wid
+        entry = self._windows_of(windows_batch[i]['recording_id'])
+        entry[0].append(wid)
+        entry[1].append(np.asarray(windows_batch[i]['offsets'], np.float64))
+    return window_ids
 
   def __getattr__(self, name):
     return getattr(self._db, name)

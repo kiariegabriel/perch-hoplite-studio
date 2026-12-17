@@ -182,6 +182,17 @@ TensorFlow only takes the GPU memory it needs (`TF_FORCE_GPU_ALLOW_GROWTH`).
   Perch v1, SurfPerch) with silence to the full chunk length and keeps only
   the real windows, so the model compiles once. Embeddings are identical; the
   23-file lion/hyena test folder went from 89 s to 19 s on an RTX 3060.
+* **Fast duplicate check when adding to a database.** When a recording is
+  already in the database (every recording after Stop and Start, because a
+  run registers all recordings when it begins, and when adding to an
+  existing database), Hoplite checks each new window against all stored
+  windows of that recording with a Python comparison per row, holding
+  Python's lock meanwhile. That made database writes about 50× slower and
+  starved the GPU (a WSL RTX 3060 run fell from ~256 to ~110 chunks/min after
+  a Stop/Start). Studio reads a recording's windows once and compares them in
+  numpy with Hoplite's exact rule (same recording, offsets within 1e-6), so
+  the same windows are skipped; a resumed test run went from 585 to 2,039
+  chunks/min.
 * **No TF32 on the GPU.** NVIDIA's reduced-precision TF32 maths (on RTX 30xx
   and newer) can make GPU embeddings differ from CPU embeddings. Studio turns
   it off for every model (`NVIDIA_TF32_OVERRIDE=0`; set it yourself to

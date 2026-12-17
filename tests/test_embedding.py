@@ -186,6 +186,48 @@ class EmbeddingTest(unittest.TestCase):
     self.assertEqual(res2['windows_in_db'], 160)     # completed, no duplicates
     self.assertGreater(res2['chunks_skipped'], 0)    # did not redo finished chunks
 
+  def slow_checks(self):
+    """Counts Hoplite's per-window duplicate queries (the slow 'approx' filter)."""
+    n = {'approx': 0}
+    orig = sqlite_usearch_impl.SQLiteUSearchDB.get_all_windows
+    def spy(db, *a, **k):
+      f = k.get('filter')
+      if f is not None and 'approx' in f:
+        n['approx'] += 1
+      return orig(db, *a, **k)
+    return n, mock.patch.object(sqlite_usearch_impl.SQLiteUSearchDB, 'get_all_windows', spy)
+
+  def windows(self):
+    db = sqlite_usearch_impl.SQLiteUSearchDB.create(self.db_path)
+    recs = {r.id: r.filename for r in db.get_all_recordings()}
+    rows = [(recs[w.recording_id], tuple(w.offsets)) for w in db.get_all_windows()]
+    db.db.close()
+    return rows
+
+  def test_resumed_run_uses_the_fast_duplicate_check(self):
+    calls = {'n': 0}
+    def stop_after_two():
+      calls['n'] += 1
+      return calls['n'] > 2
+    self.run_embed(should_stop=stop_after_two, batch_size=1)
+    n, spy = self.slow_checks()
+    with spy:
+      res2, _ = self.run_embed()            # every recording exists now: 'skip' mode
+    self.assertEqual(res2['windows_in_db'], 160)
+    self.assertEqual(n['approx'], 0)       # Hoplite's slow per-window query never ran
+    rows = self.windows()
+    self.assertEqual(len(rows), len(set(rows)))   # no duplicate windows
+
+  def test_embedding_everything_again_adds_no_duplicates(self):
+    self.run_embed()
+    before = sorted(self.windows())
+    # Pretend nothing was done, so every chunk is embedded again into the DB.
+    with mock.patch.object(embedding, 'chunks_already_embedded', lambda *a, **k: set()):
+      res, progress = self.run_embed()
+    self.assertEqual(progress.embedded, 4)              # all chunks were processed again...
+    self.assertEqual(res['windows_in_db'], 160)         # ...and every window was a duplicate
+    self.assertEqual(sorted(self.windows()), before)
+
   def test_existing_db_checks(self):
     self.run_embed()
     chk = embedding.check_output(self.db_path, 'placeholder', 'soil')
@@ -297,3 +339,82 @@ class PadToFullChunkTest(unittest.TestCase):
     self.assertEqual(embedding.frame_count(500, 500, 500), 1)
     self.assertEqual(embedding.frame_count(1499, 500, 500), 2)   # incomplete window dropped
     self.assertEqual(embedding.frame_count(6000, 500, 500), 12)
+
+
+class FastDuplicateCheckTest(unittest.TestCase):
+  """Studio's duplicate check == Hoplite's 'skip', without its per-row Python."""
+
+  D = 16
+
+  def make_db(self, name):
+    db = sqlite_usearch_impl.SQLiteUSearchDB.create(
+        str(self.root / name), usearch_cfg=sqlite_usearch_impl.get_default_usearch_config(self.D))
+    dep = db.insert_deployment(name='site', project='p')
+    recs = [db.insert_recording(filename=f'r{i}.wav', deployment_id=dep) for i in range(3)]
+    return db, recs
+
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.tmp.cleanup)
+    self.root = pathlib.Path(self.tmp.name)
+
+  def batches(self, recs):
+    """Chunks as Hoplite writes them, with repeats, near-repeats and a new chunk length."""
+    rng = np.random.default_rng(5)
+    out = []
+    def chunk(rec, start, length=60.0, win=3.0, jitter=0.0):
+      n = int(length // win)
+      wins = [{'recording_id': rec, 'offsets': [start + win * i + jitter, start + win * i + win + jitter]}
+              for i in range(n)]
+      out.append((wins, rng.normal(size=(n, self.D)).astype(np.float32)))
+    for rec in recs[:2]:
+      chunk(rec, 0.0); chunk(rec, 60.0)
+    chunk(recs[0], 60.0)                   # the same chunk again (a resumed run)
+    chunk(recs[0], 60.0, jitter=5e-7)      # within 1e-6: duplicates
+    chunk(recs[0], 60.0, jitter=5e-6)      # beyond 1e-6: new windows
+    chunk(recs[1], 30.0, length=30.0)      # another chunk length: overlaps 30-60 s
+    chunk(recs[1], 45.0, length=30.0, win=5.0)   # another window length
+    chunk(recs[2], 0.0)                    # a recording with no windows yet
+    chunk(recs[2], 0.0)
+    return out
+
+  def contents(self, db):
+    rows = sorted((w.id, w.recording_id, tuple(w.offsets)) for w in db.get_all_windows())
+    embs = db.get_embeddings_batch([r[0] for r in rows])
+    return rows, embs
+
+  def test_same_result_as_hoplite(self):
+    hop_db, recs = self.make_db('hoplite')
+    fast_db, recs2 = self.make_db('fast')
+    self.assertEqual(recs, recs2)
+    fast = embedding._NoSplitDB(fast_db)
+    for wins, embs in self.batches(recs):
+      want = hop_db.insert_windows_batch(wins, embs, handle_duplicates='skip')
+      got = fast.insert_windows_batch(wins, embs, handle_duplicates='skip')
+      self.assertEqual(list(got), list(want))
+    (rows_h, emb_h), (rows_f, emb_f) = self.contents(hop_db), self.contents(fast_db)
+    self.assertEqual(rows_f, rows_h)
+    np.testing.assert_array_equal(emb_f, emb_h)
+    self.assertEqual(fast.recordings_read, 3)          # one query per recording
+
+  def test_existing_windows_are_found_and_allow_mode_is_tracked(self):
+    db, recs = self.make_db('db')
+    first = db.insert_windows_batch([{'recording_id': recs[0], 'offsets': [0.0, 3.0]}],
+                                    np.ones((1, self.D), np.float32), handle_duplicates='allow')
+    fast = embedding._NoSplitDB(db)
+    again = fast.insert_windows_batch([{'recording_id': recs[0], 'offsets': [0.0, 3.0]}],
+                                      np.ones((1, self.D), np.float32), handle_duplicates='skip')
+    self.assertEqual(list(again), list(first))           # found in the DB, not re-inserted
+    new = fast.insert_windows_batch([{'recording_id': recs[0], 'offsets': [3.0, 6.0]}],
+                                    np.ones((1, self.D), np.float32), handle_duplicates='allow')
+    dup = fast.insert_windows_batch([{'recording_id': recs[0], 'offsets': [3.0, 6.0]}],
+                                    np.ones((1, self.D), np.float32), handle_duplicates='skip')
+    self.assertEqual(list(dup), list(new))               # windows written in 'allow' mode too
+    self.assertEqual(db.count_embeddings(), 2)
+
+  def test_duplicates_inside_a_batch_are_an_error_as_in_hoplite(self):
+    db, recs = self.make_db('db')
+    w = {'recording_id': recs[0], 'offsets': [0.0, 3.0]}
+    with self.assertRaisesRegex(RuntimeError, 'Duplicates found'):
+      embedding._NoSplitDB(db).insert_windows_batch([w, dict(w)], np.ones((2, self.D), np.float32),
+                                                    handle_duplicates='skip')
