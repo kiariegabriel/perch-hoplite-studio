@@ -496,6 +496,122 @@ class _TolerantFilenameTimestamps(ts_resolver.TimestampFromFilename):
       return None
 
 
+# ------------------------------------------------- reading audio once --
+
+# Hoplite reads every chunk (60 s) separately: it opens the file twice (a
+# "can soundfile read it?" check, then the read), seeks, and reads through
+# Python in small pieces. On a slow path -- WSL's /mnt/c, USB or network
+# drives -- each of those is a round-trip, and the GPU waits for audio.
+# Here each recording is read ONCE, in one large read, and its chunks are cut
+# from that copy with exactly Hoplite's steps, so the audio (and therefore the
+# embeddings) is identical. Anything unusual goes through Hoplite unchanged.
+SOUNDFILE_SUFFIXES = ('.wav', '.flac', '.ogg', '.opus')  # Hoplite's soundfile types
+MAX_FILE_BYTES = 1_500_000_000     # larger recordings: Hoplite's chunk-by-chunk reading
+CACHE_BYTES = 2_500_000_000        # recordings kept in memory at once (most recent)...
+CACHE_SHARE_OF_FREE_MEMORY = 0.15  # ...but at most this share of the memory free now
+
+
+def available_memory_bytes() -> int | None:
+  """Memory the system can still give out (Linux/WSL: MemAvailable), or None."""
+  try:
+    with open('/proc/meminfo', encoding='ascii') as f:
+      for line in f:
+        if line.startswith('MemAvailable:'):
+          return int(line.split()[1]) * 1024
+  except (OSError, ValueError, IndexError):
+    pass
+  try:   # macOS and others: half the physical memory as a rough stand-in
+    return os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') // 2
+  except (OSError, ValueError, AttributeError):
+    return None
+
+
+def cache_limits(available: int | None = None) -> tuple[int, int]:
+  """(memory for recordings, largest recording kept) for this machine now."""
+  if available is None:
+    available = available_memory_bytes()
+  total = CACHE_BYTES if available is None else min(
+      CACHE_BYTES, int(available * CACHE_SHARE_OF_FREE_MEMORY))
+  return total, min(MAX_FILE_BYTES, total)
+
+
+class _RecordingCache:
+  """Whole recordings as bytes, each read once; shared by the audio threads."""
+
+  def __init__(self, max_bytes: int | None = None, max_file_bytes: int | None = None):
+    # Defaults follow the memory free when the run starts (see cache_limits).
+    auto_total, auto_file = cache_limits()
+    self.max_bytes = auto_total if max_bytes is None else max_bytes
+    self.max_file_bytes = min(self.max_bytes, auto_file if max_file_bytes is None else max_file_bytes)
+    self._data: collections.OrderedDict[str, bytes] = collections.OrderedDict()
+    self._lock = threading.Lock()
+    self._loading: dict[str, threading.Lock] = {}
+    self.reads = 0          # recordings read from disk (tests, diagnostics)
+
+  def get(self, path: str) -> bytes | None:
+    """The recording's bytes, or None: let Hoplite read it its own way."""
+    if not path.lower().endswith(SOUNDFILE_SUFFIXES):
+      return None
+    with self._lock:
+      if path in self._data:
+        self._data.move_to_end(path)
+        return self._data[path]
+      file_lock = self._loading.setdefault(path, threading.Lock())
+    with file_lock:   # one thread reads a recording; the others wait for it
+      try:
+        with self._lock:
+          if path in self._data:
+            self._data.move_to_end(path)
+            return self._data[path]
+        try:
+          if os.path.getsize(path) > self.max_file_bytes:
+            return None
+          with open(path, 'rb') as f:
+            data = f.read()
+        except OSError:
+          return None   # Hoplite reads it again and reports the problem
+        with self._lock:
+          self.reads += 1
+          self._data[path] = data
+          total = sum(len(d) for d in self._data.values())
+          while total > self.max_bytes and len(self._data) > 1:
+            _, old = self._data.popitem(last=False)
+            total -= len(old)
+        return data
+      finally:
+        with self._lock:
+          self._loading.pop(path, None)
+
+
+def _window_from_bytes(data: bytes, offset_s: float, sample_rate: int,
+                       window_size_s: float, dtype: str = 'float32'):
+  """perch_hoplite.audio_io.load_audio_window_soundfile, reading from memory.
+
+  Same steps in the same order (seek, read, first channel, polyphase
+  resampling of this window alone), so the result is the same array.
+  """
+  import io  # pylint: disable=g-import-not-at-top
+
+  import librosa  # pylint: disable=g-import-not-at-top
+  import numpy as np  # pylint: disable=g-import-not-at-top
+  import soundfile  # pylint: disable=g-import-not-at-top
+
+  sf = soundfile.SoundFile(io.BytesIO(data))
+  if offset_s > 0:
+    offset = int(np.float32(offset_s) * sf.samplerate)
+    sf.seek(offset)
+  if window_size_s < 0:
+    a = sf.read()
+  else:
+    window_size = int(window_size_s * sf.samplerate)
+    a = sf.read(window_size)
+  if len(a.shape) == 2:
+    a = a[:, 0]
+  if sample_rate > 0:
+    a = librosa.resample(y=a, orig_sr=sf.samplerate, target_sr=sample_rate, res_type='polyphase')
+  return a.astype(dtype)
+
+
 class StudioEmbedWorker(embed.EmbedWorker):
   """EmbedWorker that keeps our progress-reporting AudioSources and records
   unreadable files instead of only logging them."""
@@ -503,6 +619,7 @@ class StudioEmbedWorker(embed.EmbedWorker):
   def __init__(self, *args, progress: Progress, already_done=None, file_list=None, **kwargs):
     # file_list: (files, dataset_name) when embedding ALL_AUDIO.
     self._file_list = file_list
+    self._recordings = _RecordingCache()
     self._progress = progress
     self._already_done = already_done
     super().__init__(*args, **kwargs)
@@ -518,6 +635,20 @@ class StudioEmbedWorker(embed.EmbedWorker):
   def _update_audio_sources(self):
     super()._update_audio_sources()   # may replace self.audio_sources
     self._wrap_sources()
+
+  def load_audio(self, source_id):
+    """Hoplite's load_audio, cutting the chunk from a recording read once."""
+    import numpy as np  # pylint: disable=g-import-not-at-top
+    import soundfile  # pylint: disable=g-import-not-at-top
+
+    data = self._recordings.get(source_id.filepath)
+    if data is not None:
+      try:
+        return np.array(_window_from_bytes(
+            data, source_id.offset_s, self.get_sample_rate_hz(source_id), source_id.shard_len_s))
+      except (soundfile.LibsndfileError, ValueError, RuntimeError, EOFError):
+        pass   # e.g. a cut-off recording: Hoplite's own fallbacks and error reporting
+    return super().load_audio(source_id)
 
   def _log_error(self, source_id, exception, counter_name):
     super()._log_error(source_id, exception, counter_name)

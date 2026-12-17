@@ -140,6 +140,43 @@ class EmbeddingTest(unittest.TestCase):
     with self.assertRaises(closing.Closing):
       embedding.scan_audio(str(self.audio), '**/*.wav')
 
+  def test_read_once_gives_the_model_the_same_audio(self):
+    import hashlib
+    def run(db_name, read_once):
+      seen = {}
+      orig = embedding.StudioEmbedWorker.load_audio
+      def spy(worker, source_id):
+        a = orig(worker, source_id)
+        seen[(source_id.file_id, source_id.offset_s)] = (
+            None if a is None else (a.dtype.str, a.shape, hashlib.sha256(a.tobytes()).hexdigest()))
+        return a
+      patches = [mock.patch.object(embedding.StudioEmbedWorker, 'load_audio', spy)]
+      if not read_once:
+        patches.append(mock.patch.object(embedding._RecordingCache, 'get', lambda self, p: None))
+      reads = []
+      orig_init = embedding._RecordingCache.__init__
+      def init(cache, *a, **k):
+        orig_init(cache, *a, **k)
+        reads.append(cache)
+      patches.append(mock.patch.object(embedding._RecordingCache, '__init__', init))
+      for p in patches:
+        p.start()
+      try:
+        scan = embedding.scan_audio(str(self.audio), None)
+        res = embedding.run_embedding(str(self.audio), scan['file_glob'], 'soil', 'placeholder',
+                                      str(self.root / db_name), embedding.Progress(total_chunks=4))
+      finally:
+        for p in patches:
+          p.stop()
+      return seen, res, reads[0].reads
+    new, res_new, n_reads = run('db_new', True)
+    old, res_old, _ = run('db_old', False)
+    self.assertEqual(new, old)                       # same audio for every chunk
+    self.assertEqual(len(new), 4)                    # 3 chunks + 1 chunk
+    self.assertEqual(n_reads, 2)                     # each readable recording read once
+    for k in ('windows_in_db', 'chunks_embedded', 'files_without_embeddings'):
+      self.assertEqual(res_new[k], res_old[k], k)
+
   def test_typed_pattern_still_works(self):
     s = embedding.scan_audio(str(self.audio), '**/*.wav')
     self.assertFalse(s['all_audio'])
@@ -297,3 +334,77 @@ class PadToFullChunkTest(unittest.TestCase):
     self.assertEqual(embedding.frame_count(500, 500, 500), 1)
     self.assertEqual(embedding.frame_count(1499, 500, 500), 2)   # incomplete window dropped
     self.assertEqual(embedding.frame_count(6000, 500, 500), 12)
+
+
+class ReadOnceTest(unittest.TestCase):
+  """Chunks cut from a recording read once == Hoplite's chunk-by-chunk reading."""
+
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.tmp.cleanup)
+    self.root = pathlib.Path(self.tmp.name)
+    rng = np.random.default_rng(3)
+    self.files = {}
+    for name, sr, ch, fmt, sub, secs in [
+        ('songmeter.wav', 48000, 1, 'WAV', 'PCM_16', 150.5),
+        ('audiomoth.WAV', 24000, 1, 'WAV', 'PCM_16', 61.0),
+        ('stereo.wav', 44100, 2, 'WAV', 'PCM_24', 70.0),
+        ('float.wav', 32000, 1, 'WAV', 'FLOAT', 65.0),
+        ('lossless.flac', 48000, 1, 'FLAC', 'PCM_24', 125.0),
+        ('vorbis.ogg', 22050, 1, 'OGG', 'VORBIS', 62.0)]:
+      x = 0.3 * rng.normal(size=(int(secs * sr), ch)).clip(-1, 1)
+      path = self.root / name
+      sf.write(path, x if ch > 1 else x[:, 0], sr, format=fmt, subtype=sub)
+      self.files[name] = secs
+
+  def test_identical_to_hoplite_for_every_chunk(self):
+    from perch_hoplite import audio_io
+    for name, secs in self.files.items():
+      data = (self.root / name).read_bytes()
+      for target_sr in (32000, 48000, -1):           # BirdNET 3.0, BirdNET 2.4, native
+        for offset in np.arange(0, secs, 60.0):      # every 60 s chunk, the last one partial
+          want = audio_io.load_audio_window(str(self.root / name), float(offset), target_sr, 60.0)
+          got = embedding._window_from_bytes(data, float(offset), target_sr, 60.0)
+          with self.subTest(file=name, sr=target_sr, offset=offset):
+            self.assertEqual(got.dtype, want.dtype)
+            np.testing.assert_array_equal(got, want)
+
+  def test_each_recording_is_read_once_and_odd_files_are_left_to_hoplite(self):
+    cache = embedding._RecordingCache()
+    for _ in range(3):
+      self.assertIsNotNone(cache.get(str(self.root / 'songmeter.wav')))
+    self.assertEqual(cache.reads, 1)
+    (self.root / 'song.mp3').write_bytes(b'x')
+    self.assertIsNone(cache.get(str(self.root / 'song.mp3')))       # not a soundfile type
+    self.assertIsNone(cache.get(str(self.root / 'missing.wav')))    # Hoplite reports it
+    small = embedding._RecordingCache(max_file_bytes=1000)
+    self.assertIsNone(small.get(str(self.root / 'songmeter.wav')))   # too big: chunk by chunk
+
+  def test_memory_limit_keeps_the_most_recent_recordings(self):
+    names = ['songmeter.wav', 'audiomoth.WAV', 'stereo.wav']
+    sizes = [(self.root / n).stat().st_size for n in names]
+    cache = embedding._RecordingCache(max_bytes=sizes[1] + sizes[2] + 10)
+    for n in names:
+      cache.get(str(self.root / n))
+    self.assertEqual(list(cache._data), [str(self.root / n) for n in names[1:]])
+
+  def test_memory_used_follows_free_memory(self):
+    GB = 1_000_000_000
+    self.assertEqual(embedding.cache_limits(32 * GB), (int(2.5 * GB), int(1.5 * GB)))  # capped
+    self.assertEqual(embedding.cache_limits(8 * GB), (int(1.2 * GB), int(1.2 * GB)))   # 15%
+    self.assertEqual(embedding.cache_limits(2 * GB), (int(0.3 * GB), int(0.3 * GB)))
+    # Small machine: a 345 MB hour of 48 kHz audio is then read chunk by chunk.
+    with mock.patch.object(embedding, 'available_memory_bytes', return_value=1 * GB):
+      cache = embedding._RecordingCache()
+    self.assertEqual(cache.max_bytes, int(0.15 * GB))
+    self.assertEqual(cache.max_file_bytes, int(0.15 * GB))
+    self.assertIsNotNone(embedding.available_memory_bytes())   # this machine reports it
+
+  def test_threads_share_one_read(self):
+    import concurrent.futures
+    cache = embedding._RecordingCache()
+    path = str(self.root / 'lossless.flac')
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+      results = list(ex.map(lambda _: cache.get(path), range(32)))
+    self.assertEqual(cache.reads, 1)
+    self.assertTrue(all(r is results[0] for r in results))

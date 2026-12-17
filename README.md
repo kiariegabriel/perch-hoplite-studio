@@ -182,6 +182,22 @@ TensorFlow only takes the GPU memory it needs (`TF_FORCE_GPU_ALLOW_GROWTH`).
   Perch v1, SurfPerch) with silence to the full chunk length and keeps only
   the real windows, so the model compiles once. Embeddings are identical; the
   23-file lion/hyena test folder went from 89 s to 19 s on an RTX 3060.
+* **Each recording is read once.** Hoplite reads every 60 s chunk separately
+  (opening the file twice, seeking, and reading in small pieces). On a slow
+  path such as WSL's `/mnt/c`, a USB or a network drive each of these is a
+  round-trip, and the GPU sits idle waiting for audio (on an RTX 3060 reading
+  from `/mnt/c` it was busy only about a quarter of the time). Studio reads
+  each recording into memory in one go and cuts its chunks from that copy
+  with exactly Hoplite's steps, so the embeddings are bit-for-bit identical
+  (checked with BirdNET 3.0 on 3,000 windows). Loading alone was 2.4× faster
+  even on a local NVMe disk. Only the file's raw bytes are kept whole; audio
+  is still decoded one chunk at a time, so the chunk length still sets the
+  decoded-audio and GPU memory, and Stop/resume still work per chunk. Recent
+  recordings are kept up to 2.5 GB or 15% of the memory free when the run
+  starts, whichever is smaller; older ones are dropped as new ones are read,
+  and all are released when the run ends. Recordings larger than that limit
+  (or 1.5 GB), mp3/aiff files and files libsndfile cannot read go through
+  Hoplite's own chunk-by-chunk reading.
 * **No TF32 on the GPU.** NVIDIA's reduced-precision TF32 maths (on RTX 30xx
   and newer) can make GPU embeddings differ from CPU embeddings. Studio turns
   it off for every model (`NVIDIA_TF32_OVERRIDE=0`; set it yourself to
