@@ -119,6 +119,24 @@ pick a model, choose where to save the database, and **Start embedding**.
   waits more than 10 s for an open request. Pressing again closes at once
   (still saving the database first).
 * To add more audio later, choose the same database folder and model.
+  Labels, reviews and classifiers already in the database are kept; if the
+  database is open in Studio it is closed during the run and reopened after.
+  New files in the **same folder**: use the same dataset name (only the new
+  files are embedded). Recordings in **another folder**: use a **new dataset
+  name**. Studio keeps one folder per dataset name, so reusing a name with
+  another folder means "the audio moved there" and is warned about.
+  Using a new name for a folder that is already in the database (or a folder
+  inside/around it) would embed those recordings a second time; Studio warns.
+  Classifier scores for the new audio need the classifier to be run again.
+* While a database is being embedded, Studio will not open it; do not open
+  it in other programs either (a Hoplite notebook, a script, or a second
+  Studio started with another `--port`). Each program keeps its own copy of
+  the search index in memory, and the last one to save would overwrite the
+  other's additions.
+  During a run the database folder holds `EMBEDDING_IN_PROGRESS.txt`; every
+  Studio refuses to open or embed into a database with this file, and it is
+  removed when the run ends. A file left by a crash is ignored automatically
+  on the same computer (its process is gone); you may also delete it.
 * Models offered: Perch v2 (default), BirdNET 3.0, BirdNET 2.4, Perch v1,
   SurfPerch, multispecies whale. Without a GPU, Perch v2 embeds at roughly real
   time; BirdNET 3.0 is much faster on a CPU (see below).

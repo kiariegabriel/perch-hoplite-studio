@@ -469,6 +469,10 @@
         <button id="em-stop">Stop</button>
         <span class="hint">Stopping keeps everything embedded so far; start again with the same settings to continue.</span>
       </div>
+      <p class="hint small">The embedding runs inside Studio, not in this page: you can reload the page, close
+        it, or keep using the other tabs (on other databases). This database opens when the run has finished.
+        Until then, do not open it anywhere else either (e.g. a Hoplite notebook or script): two programs
+        writing it at once can lose embeddings or labels.</p>
       <div id="em-job-result"></div>
     </div>
   </div><!-- /tab-embed -->

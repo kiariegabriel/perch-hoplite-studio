@@ -29,6 +29,7 @@ class CheckIn(pydantic.BaseModel):
   db_path: str
   model_key: str
   dataset_name: str
+  base_path: str | None = None   # audio folder, to warn about a changed folder
 
 
 class StartIn(pydantic.BaseModel):
@@ -75,6 +76,10 @@ def register(app: fastapi.FastAPI, studio: Any, user_error: type[Exception]) -> 
     if job and same_dir(job.result_hint, path):
       raise user_error('This database is being embedded right now. Open it when the '
                        'Embed audio tab says it has finished.', 409)
+    # A run in another Studio process (e.g. started with another --port).
+    other = embedding.embedding_in_progress(path)
+    if other is not None and other.get('pid') != os.getpid():
+      raise user_error(embedding.in_use_message(other), 409)
   studio.open_guards.append(guard_open)
 
   @app.get('/api/embed/models')
@@ -128,7 +133,8 @@ def register(app: fastapi.FastAPI, studio: Any, user_error: type[Exception]) -> 
     if job and same_dir(job.result_hint, body.db_path):
       raise user_error('This database is being embedded right now.')
     try:
-      return embedding.check_output(body.db_path, body.model_key, body.dataset_name)
+      return embedding.check_output(body.db_path, body.model_key, body.dataset_name,
+                                    body.base_path)
     except embedding.EmbedError as e:
       raise user_error(str(e)) from e
 

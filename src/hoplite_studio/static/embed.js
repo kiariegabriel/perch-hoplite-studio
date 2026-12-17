@@ -242,10 +242,12 @@ function emCheck() {
     if (em.running) { showMsg($('em-check-msg'), 'Embedding is running; settings are checked again when it finishes.'); return; }
     try {
       const r = await (await api('/api/embed/check', { method: 'POST', body: {
-        db_path: db, model_key: emModel(), dataset_name: ds } })).json();
+        db_path: db, model_key: emModel(), dataset_name: ds,
+        base_path: (em.scan && em.scan.base_path) || $('em-base').value.trim() || null } })).json();
       if (seq !== checkSeq) return;   // the form changed while this was checked
       em.checkOk = true;
-      showMsg($('em-check-msg'), (r.status === 'new' ? '✓ ' : 'ℹ ') + r.message, r.status === 'new' ? 'ok' : '');
+      showMsg($('em-check-msg'), (r.status === 'new' ? '✓ ' : r.warn ? '⚠ ' : 'ℹ ') + r.message,
+              r.status === 'new' ? 'ok' : r.warn ? 'warn' : '');
     } catch (e) { if (seq === checkSeq) showMsg($('em-check-msg'), e.message, 'error'); }
   }, 300);
 }

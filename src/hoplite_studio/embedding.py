@@ -229,7 +229,8 @@ def preset_identity(model_key: str) -> tuple[str, int]:
   return preset.model_key, int(preset.embedding_dim)
 
 
-def check_output(db_path: str, model_key: str, dataset_name: str) -> dict[str, Any]:
+def check_output(db_path: str, model_key: str, dataset_name: str,
+                 base_path: str | None = None) -> dict[str, Any]:
   """What will happen at db_path: new DB, add to a compatible DB, or refuse."""
   if model_key not in MODEL_KEYS:
     raise EmbedError(f'Unknown model: {model_key}')
@@ -245,6 +246,9 @@ def check_output(db_path: str, model_key: str, dataset_name: str) -> dict[str, A
               'has other files; they are left alone).'}
     return {'status': 'new', 'message': f'A new database will be created in {out}.'}
 
+  other = embedding_in_progress(out)
+  if other is not None and other.get('pid') != os.getpid():
+    raise EmbedError(in_use_message(other))
   # Read the SQLite file directly (read-only): opening it through Hoplite
   # would load the whole vector index just to answer this question.
   import json  # pylint: disable=g-import-not-at-top
@@ -255,6 +259,8 @@ def check_output(db_path: str, model_key: str, dataset_name: str) -> dict[str, A
     existing = json.loads(row[0]) if row else None
     n_windows = con.execute('SELECT COUNT(*) FROM windows').fetchone()[0]
     projects = [r[0] for r in con.execute('SELECT DISTINCT project FROM deployments')]
+    row = con.execute("SELECT value FROM hoplite_metadata WHERE key='audio_sources'").fetchone()
+    sources = json.loads(row[0]).get('audio_globs', []) if row else []
   finally:
     con.close()
   want_key, want_dim = preset_identity(model_key)
@@ -265,12 +271,45 @@ def check_output(db_path: str, model_key: str, dataset_name: str) -> dict[str, A
         f'({existing["model_key"]}, {existing["embedding_dim"]} numbers per segment). '
         'Embeddings from different models cannot be mixed: choose that model, '
         'or a new folder.')
+  old_base = next((g.get('base_path') for g in sources if g.get('dataset_name') == dataset_name), None)
+  if (base_path and old_base
+      and pathlib.Path(base_path).expanduser().resolve() != pathlib.Path(old_base).expanduser().resolve()):
+    # Hoplite keeps ONE folder per dataset name: the new folder replaces the
+    # old one, and Studio then looks for ALL of the dataset's audio there.
+    return {'status': 'append', 'warn': True, 'n_windows': n_windows, 'projects': projects,
+            'message': (
+                f'"{dataset_name}" in this database was embedded from {old_base}. Using the '
+                f'same dataset name with another folder makes Studio look for ALL of '
+                f'"{dataset_name}"\'s recordings in {base_path} from now on. Do this only if '
+                'the audio was MOVED there (same subfolders). For new recordings in another '
+                'folder, use a new dataset name instead.')}
+  if base_path:
+    here = pathlib.Path(base_path).expanduser().resolve()
+    for g in sources:
+      if g.get('dataset_name') == dataset_name or not g.get('base_path'):
+        continue
+      there = pathlib.Path(g['base_path']).expanduser().resolve()
+      if here == there or there in here.parents or here in there.parents:
+        # Skipping audio already done works per dataset name: under a new name
+        # the recordings already in the DB would be embedded a second time.
+        where = ('this folder' if here == there else
+                 'a folder that contains this one' if there in here.parents else
+                 'a folder inside this one')
+        return {'status': 'append', 'warn': True, 'n_windows': n_windows, 'projects': projects,
+                'message': (
+                    f'Dataset "{g["dataset_name"]}" in this database was embedded from {where} '
+                    f'({there}). Under the new name "{dataset_name}", recordings already in the '
+                    'database would be embedded a second time, so searches would show those '
+                    f'sounds twice. To add new recordings there, use the name '
+                    f'"{g["dataset_name"]}" (only new files are embedded).')}
   if dataset_name in projects:
     msg = (f'This database already has "{dataset_name}" ({n_windows:,} segments in total). '
-           'Audio already embedded is skipped, so this continues or adds new files.')
+           'Audio already embedded is skipped, so this continues or adds new files. '
+           'Labels and classifiers in the database are kept.')
   else:
     msg = (f'"{dataset_name}" will be ADDED to an existing database '
-           f'({n_windows:,} segments; datasets: {", ".join(projects) or "none"}).')
+           f'({n_windows:,} segments; datasets: {", ".join(projects) or "none"}). '
+           'Labels and classifiers in the database are kept.')
   return {'status': 'append', 'message': msg, 'n_windows': n_windows, 'projects': projects}
 
 
@@ -498,6 +537,82 @@ class StudioEmbedWorker(embed.EmbedWorker):
     return super().embed_dataset(*a, **k)
 
 
+# ------------------------------------------------------- in-use marker --
+
+# Written into the database folder while an embedding run writes it, so other
+# Studios (started with another --port), notebooks and scripts can tell.
+# The in-process guard (server_embed) only covers this Studio.
+IN_USE_MARKER = 'EMBEDDING_IN_PROGRESS.txt'
+
+
+def _pid_alive(pid: int) -> bool:
+  try:
+    os.kill(pid, 0)
+  except ProcessLookupError:
+    return False
+  except PermissionError:
+    return True
+  except OSError:
+    return False
+  return True
+
+
+def embedding_in_progress(db_dir: str | pathlib.Path) -> dict[str, Any] | None:
+  """The run writing db_dir according to its marker, or None.
+
+  Markers left by a run that crashed (its process is gone) are ignored;
+  markers from another computer are believed (we cannot check them).
+  """
+  import json  # pylint: disable=g-import-not-at-top
+  import socket  # pylint: disable=g-import-not-at-top
+
+  marker = pathlib.Path(db_dir).expanduser() / IN_USE_MARKER
+  try:
+    info = json.loads(marker.read_text(encoding='utf-8').split('\n---\n', 1)[1])
+  except (OSError, IndexError, ValueError):
+    return None
+  if info.get('host') == socket.gethostname() and not _pid_alive(int(info.get('pid', -1))):
+    return None
+  return info
+
+
+def in_use_message(info: dict[str, Any]) -> str:
+  return (f'This database is being embedded right now (dataset "{info.get("dataset")}", '
+          f'started {info.get("started")}, by another Perch Hoplite Studio, process '
+          f'{info.get("pid")} on {info.get("host")}). Open it when that run has finished.')
+
+
+def _write_marker(out: pathlib.Path, dataset_name: str) -> None:
+  import json  # pylint: disable=g-import-not-at-top
+  import socket  # pylint: disable=g-import-not-at-top
+
+  info = {'pid': os.getpid(), 'host': socket.gethostname(), 'dataset': dataset_name,
+          'started': dt.datetime.now().strftime('%Y-%m-%d %H:%M')}
+  (out / IN_USE_MARKER).write_text(
+      'Perch Hoplite Studio is embedding audio into this database right now.\n'
+      'Do not open it in a notebook, a script or another Studio until this file is gone\n'
+      '(two programs writing it at once can lose embeddings or labels).\n'
+      'If no embedding is running (e.g. the computer crashed), delete this file.\n---\n'
+      + json.dumps(info), encoding='utf-8')
+
+
+def _remove_marker(out: pathlib.Path) -> None:
+  try:
+    m = out / IN_USE_MARKER
+    if embedding_in_progress(out) is None or _marker_pid(m) == os.getpid():
+      m.unlink(missing_ok=True)
+  except OSError:
+    pass
+
+
+def _marker_pid(m: pathlib.Path) -> int | None:
+  import json  # pylint: disable=g-import-not-at-top
+  try:
+    return int(json.loads(m.read_text(encoding='utf-8').split('\n---\n', 1)[1])['pid'])
+  except (OSError, IndexError, ValueError, KeyError):
+    return None
+
+
 def chunks_already_embedded(db: Any, dataset_name: str,
                             shard_len_s: float) -> set[tuple[str, int]]:
   """(file_id, chunk index) pairs that already have windows in this dataset."""
@@ -573,61 +688,69 @@ def run_embedding(
   out = pathlib.Path(db_path).expanduser()
   existed = out.exists()
   out.mkdir(parents=True, exist_ok=True)
-  is_new = not (out / 'hoplite.sqlite').exists()
-  db = sqlite_usearch_impl.SQLiteUSearchDB.create(
-      str(out), usearch_cfg=(sqlite_usearch_impl.get_default_usearch_config(model_config.embedding_dim)
-                             if is_new else None))
-  progress.phase = 'checking what is already embedded'
-  already = set() if is_new else chunks_already_embedded(db, dataset_name, shard_len_s)
-  sources = source_info.AudioSources((source_info.AudioSourceConfig(
-      dataset_name=dataset_name, base_path=str(pathlib.Path(base_path).expanduser()),
-      file_glob=file_glob, min_audio_len_s=min_audio_len_s, target_sample_rate_hz=-2,
-      shard_len_s=shard_len_s),))
-  worker = StudioEmbedWorker(
-      audio_sources=sources, model_config=model_config, db=_NoSplitDB(db),
-      embedding_model=_OneAtATimeModel(model, pad_to_s=shard_len_s), audio_worker_threads=audio_threads,
-      timestamp_file_pattern=datetime_format or None,
-      timestamp_resolver=(_TolerantFilenameTimestamps(db=db, datetime_format=datetime_format)
-                          if datetime_format else None),
-      progress=progress, already_done=already,
-      file_list=((list_audio(base, file_glob)[0], dataset_name) if file_glob == ALL_AUDIO else None))
-  stopped = False
+  other = embedding_in_progress(out)
+  if other is not None and other.get('pid') != os.getpid():
+    raise EmbedError(in_use_message(other))
+  _write_marker(out, dataset_name)
   try:
-    # Stop takes effect between batches (32 chunks of audio by default).
-    worker.process_all(target_dataset_name=dataset_name, handle_duplicates='skip',
-                       batch_size=batch_size)
-  except StopRequested:
-    stopped = True
-  except Exception:
-    # A brand-new database that got nothing would otherwise be left behind
-    # and look like "an existing database" to the next attempt.
-    db.commit()
-    if is_new and db.count_embeddings() == 0:
-      db.db.close()
-      for f in ('hoplite.sqlite', 'hoplite.sqlite-journal', 'usearch.index'):
-        (out / f).unlink(missing_ok=True)
-      if not existed and not any(out.iterdir()):
-        out.rmdir()
-    raise
-  finally:
+    is_new = not (out / 'hoplite.sqlite').exists()
+    db = sqlite_usearch_impl.SQLiteUSearchDB.create(
+        str(out), usearch_cfg=(sqlite_usearch_impl.get_default_usearch_config(model_config.embedding_dim)
+                               if is_new else None))
+    progress.phase = 'checking what is already embedded'
+    already = set() if is_new else chunks_already_embedded(db, dataset_name, shard_len_s)
+    sources = source_info.AudioSources((source_info.AudioSourceConfig(
+        dataset_name=dataset_name, base_path=str(pathlib.Path(base_path).expanduser()),
+        file_glob=file_glob, min_audio_len_s=min_audio_len_s, target_sample_rate_hz=-2,
+        shard_len_s=shard_len_s),))
+    worker = StudioEmbedWorker(
+        audio_sources=sources, model_config=model_config, db=_NoSplitDB(db),
+        embedding_model=_OneAtATimeModel(model, pad_to_s=shard_len_s), audio_worker_threads=audio_threads,
+        timestamp_file_pattern=datetime_format or None,
+        timestamp_resolver=(_TolerantFilenameTimestamps(db=db, datetime_format=datetime_format)
+                            if datetime_format else None),
+        progress=progress, already_done=already,
+        file_list=((list_audio(base, file_glob)[0], dataset_name) if file_glob == ALL_AUDIO else None))
+    stopped = False
     try:
-      db.commit()   # keep everything embedded so far; a re-run resumes from here
-    except Exception:  # pylint: disable=broad-except
-      pass
-  n = db.count_embeddings()
-  # Files Hoplite silently dropped (unreadable, empty, shorter than
-  # min_audio_len_s): matched by the pattern but with no embeddings.
-  embedded_files = {f for f, _ in chunks_already_embedded(db, dataset_name, shard_len_s)}
-  missing = [] if stopped else sorted(
-      str(p.relative_to(base)) for p in list_audio(base, file_glob)[0]
-      if str(p.relative_to(base)) not in embedded_files)
-  db.db.close()
-  return {'db_path': str(out), 'stopped': stopped, 'windows_in_db': n,
-          'chunks_embedded': progress.embedded, 'chunks_skipped': progress.skipped,
-          'errors': progress.errors[:200], 'n_errors': len(progress.errors),
-          'files_without_embeddings': missing[:200], 'n_files_without_embeddings': len(missing),
-          'n_files_without_date': n_without_date,
-          'model': model_config.model_key, 'elapsed_s': round(time.time() - progress.started, 1),
-          # Only models that report it (BirdNET 3.0): where it ran, and why
-          # not on the GPU when the GPU failed its check.
-          'device': getattr(model, 'device', None), 'device_note': getattr(model, 'gpu_note', '')}
+      # Stop takes effect between batches (32 chunks of audio by default).
+      worker.process_all(target_dataset_name=dataset_name, handle_duplicates='skip',
+                         batch_size=batch_size)
+    except StopRequested:
+      stopped = True
+    except Exception:
+      # A brand-new database that got nothing would otherwise be left behind
+      # and look like "an existing database" to the next attempt.
+      db.commit()
+      if is_new and db.count_embeddings() == 0:
+        db.db.close()
+        for f in ('hoplite.sqlite', 'hoplite.sqlite-journal', 'usearch.index'):
+          (out / f).unlink(missing_ok=True)
+        _remove_marker(out)
+        if not existed and not any(out.iterdir()):
+          out.rmdir()
+      raise
+    finally:
+      try:
+        db.commit()   # keep everything embedded so far; a re-run resumes from here
+      except Exception:  # pylint: disable=broad-except
+        pass
+    n = db.count_embeddings()
+    # Files Hoplite silently dropped (unreadable, empty, shorter than
+    # min_audio_len_s): matched by the pattern but with no embeddings.
+    embedded_files = {f for f, _ in chunks_already_embedded(db, dataset_name, shard_len_s)}
+    missing = [] if stopped else sorted(
+        str(p.relative_to(base)) for p in list_audio(base, file_glob)[0]
+        if str(p.relative_to(base)) not in embedded_files)
+    db.db.close()
+    return {'db_path': str(out), 'stopped': stopped, 'windows_in_db': n,
+            'chunks_embedded': progress.embedded, 'chunks_skipped': progress.skipped,
+            'errors': progress.errors[:200], 'n_errors': len(progress.errors),
+            'files_without_embeddings': missing[:200], 'n_files_without_embeddings': len(missing),
+            'n_files_without_date': n_without_date,
+            'model': model_config.model_key, 'elapsed_s': round(time.time() - progress.started, 1),
+            # Only models that report it (BirdNET 3.0): where it ran, and why
+            # not on the GPU when the GPU failed its check.
+            'device': getattr(model, 'device', None), 'device_note': getattr(model, 'gpu_note', '')}
+  finally:
+    _remove_marker(out)

@@ -100,6 +100,101 @@ class EmbedApiTest(unittest.TestCase):
     self.assertTrue(s['studio_ready'])                      # reopened afterwards
     self.assertEqual(s['n_windows'], 290)
 
+  def test_adding_a_dataset_keeps_labels(self):
+    from perch_hoplite.db import datatypes as interface
+    db = self.root / 'db'
+    self.wait(self.start(db).json()['id'])
+    self.c.post('/api/open', json={'path': str(db)})
+    self.c.post('/api/migrate')
+    studio = self.app.state.studio
+    with studio.lock:
+      rec = studio.db.get_all_recordings()[0].id
+      studio.db.insert_annotation(rec, [5.0, 6.0], 'ant', interface.LabelType.POSITIVE, 'tester')
+      studio.db.commit()
+    more = self.root / 'more_audio'
+    te.make_audio(more)
+    scan = self.c.post('/api/embed/scan', json={'base_path': str(more)}).json()
+    chk = self.c.post('/api/embed/check', json={'db_path': str(db), 'model_key': 'placeholder',
+                                                'dataset_name': 'river', 'base_path': str(more)}).json()
+    self.assertIn('ADDED', chk['message'])
+    self.assertNotIn('warn', chk)
+    job = self.wait(self.c.post('/api/embed/start', json={
+        'base_path': str(more), 'file_glob': scan['file_glob'], 'dataset_name': 'river',
+        'model_key': 'placeholder', 'db_path': str(db), 'n_chunks': scan['n_chunks']}).json()['id'])
+    self.assertEqual(job['status'], 'done', job)
+    s = self.c.get('/api/status').json()
+    self.assertTrue(s['studio_ready'])
+    self.assertEqual(s['n_windows'], 320)
+    with studio.lock:
+      anns = studio.db.get_all_annotations()
+    self.assertEqual([(a.label, a.label_type) for a in anns], [('ant', interface.LabelType.POSITIVE)])
+
+  def test_same_dataset_name_from_another_folder_is_warned(self):
+    db = self.root / 'db'
+    self.wait(self.start(db).json()['id'])
+    chk = self.c.post('/api/embed/check', json={
+        'db_path': str(db), 'model_key': 'placeholder', 'dataset_name': 'soil',
+        'base_path': str(self.root / 'elsewhere')}).json()
+    self.assertTrue(chk['warn'])
+    self.assertIn('MOVED', chk['message'])
+    same = self.c.post('/api/embed/check', json={
+        'db_path': str(db), 'model_key': 'placeholder', 'dataset_name': 'soil',
+        'base_path': str(self.audio)}).json()
+    self.assertNotIn('warn', same)
+    self.assertIn('already has "soil"', same['message'])
+
+  def test_new_name_for_an_already_embedded_folder_is_warned(self):
+    db = self.root / 'db'
+    self.wait(self.start(db).json()['id'])
+    for folder in (self.audio, self.audio / 'site_a', self.root):
+      chk = self.c.post('/api/embed/check', json={
+          'db_path': str(db), 'model_key': 'placeholder', 'dataset_name': 'soil2',
+          'base_path': str(folder)}).json()
+      self.assertTrue(chk.get('warn'), folder)
+      self.assertIn('a second time', chk['message'])
+    other = self.root / 'other'
+    other.mkdir()
+    chk = self.c.post('/api/embed/check', json={
+        'db_path': str(db), 'model_key': 'placeholder', 'dataset_name': 'soil2',
+        'base_path': str(other)}).json()
+    self.assertNotIn('warn', chk)
+
+  def test_in_use_marker_from_another_studio(self):
+    import json, os, socket, subprocess, sys
+    db = self.root / 'db'
+    self.wait(self.start(db).json()['id'])
+    self.assertFalse((db / embedding.IN_USE_MARKER).exists())   # removed after the run
+    # Another Studio process (a live one) is embedding into it.
+    other = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+    self.addCleanup(other.kill)
+    info = {'pid': other.pid, 'host': socket.gethostname(), 'dataset': 'x', 'started': 'now'}
+    (db / embedding.IN_USE_MARKER).write_text('note\n---\n' + json.dumps(info))
+    r = self.c.post('/api/open', json={'path': str(db)})
+    self.assertEqual(r.status_code, 409)
+    self.assertIn('another Perch Hoplite Studio', r.json()['detail'])
+    r = self.c.post('/api/embed/check', json={'db_path': str(db), 'model_key': 'placeholder',
+                                              'dataset_name': 'soil'})
+    self.assertEqual(r.status_code, 400)
+    self.assertEqual(self.start(db).status_code, 400)
+    # That process ended without cleaning up (crash): the marker is ignored.
+    other.kill(); other.wait()
+    self.assertEqual(self.c.post('/api/open', json={'path': str(db)}).status_code, 200)
+    job = self.wait(self.start(db).json()['id'])
+    self.assertEqual(job['status'], 'done', job)
+    self.assertFalse((db / embedding.IN_USE_MARKER).exists())
+
+  def test_marker_exists_while_embedding(self):
+    db = self.root / 'db'
+    seen = []
+    orig = embedding.StudioEmbedWorker.process_all
+    def spy(worker, *a, **k):
+      seen.append((db / embedding.IN_USE_MARKER).read_text())
+      return orig(worker, *a, **k)
+    with mock.patch.object(embedding.StudioEmbedWorker, 'process_all', spy):
+      self.wait(self.start(db).json()['id'])
+    self.assertIn('Do not open it in a notebook', seen[0])
+    self.assertFalse((db / embedding.IN_USE_MARKER).exists())
+
   def test_only_one_job_and_no_opening_while_embedding(self):
     db = self.root / 'busy_db'
     gate = {'go': False}
