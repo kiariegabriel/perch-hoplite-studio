@@ -1,267 +1,308 @@
 # Perch Hoplite Studio
 
-A GUI and richer annotation layer for [Perch Hoplite](https://github.com/google-research/perch-hoplite)
-agile modelling, aimed at annotators without a programming background.
+A point-and-click interface for [Perch Hoplite](https://github.com/google-research/perch-hoplite)
+agile modelling, for people who don't write code. You turn a folder of
+recordings into a searchable database, find a sound by example, label what
+you hear, and train a classifier that finds the sound across all your audio.
+Everything runs in your web browser, on your own computer.
 
-Status: **all four steps done**. Tabs, in workflow order: **1 · Embed audio → 2 · Agile modelling → 3 · Review**.
+**The workflow, one tab per step:**
 
-## Annotation model
+1. **Embed audio**: turn your recordings into a database.
+2. **Agile modelling**: search for a sound, label the results, train a classifier, and run it.
+3. **Review**: go back over earlier labels, or label random segments.
 
-Everything lives in Hoplite's own `annotations` table (one row per sound per
-reviewed segment), so stock Hoplite notebooks keep working. Studio adds columns:
+Studio uses Hoplite's database and trainer unchanged, so databases stay
+compatible with Hoplite's own notebooks.
 
-| column | meaning |
-|---|---|
-| `extent` | `call` = annotator typed start/end; `segment` = row covers the whole segment |
-| `segment_offsets` | the reviewed segment, `[start, end]` in recording seconds |
-| `segment_id` | links all rows saved from one review |
-| `exhaustive` | 1 = "I've labelled everything I can hear in this segment" |
-| `note`, `segment_note` | free text about this sound / about the whole segment |
-| `annotated_at` | save time |
-| `query_label` | (schema v2) what was being searched for when the row was saved in Agile modelling, e.g. a Lion row saved while reviewing hyena results; empty from the Review tab and in older rows |
+## Contents
 
-`offsets` are always stored in **recording time**; the GUI shows times
-relative to the segment (0–5 s). Annotator = Hoplite's `provenance`.
+- [Install](#install)
+- [Start and stop Studio](#start-and-stop-studio)
+- [Step 1: Embed audio (make a database)](#step-1-embed-audio-make-a-database)
+- [Open a database](#open-a-database)
+- [Step 2: Agile modelling](#step-2-agile-modelling)
+- [Step 3: Review](#step-3-review)
+- [Species list, exporting and clearing labels](#species-list-exporting-and-clearing-labels)
+- [Models](#models)
+- [What is stored where](#what-is-stored-where)
+- [Command line reference](#command-line-reference)
+- [How Studio differs from Hoplite, and why](#how-studio-differs-from-hoplite-and-why)
+- [Development](#development) · [License and citation](#license-and-citation)
 
 ## Install
 
-Full step-by-step guide (Ubuntu, or Windows via WSL2): **[docs/INSTALL_WSL.md](docs/INSTALL_WSL.md)**.
+Step-by-step guide for Ubuntu, or Windows via WSL2:
+**[docs/INSTALL_WSL.md](docs/INSTALL_WSL.md)**.
 
-In short (Ubuntu 24.04, Python 3.12 via [uv](https://docs.astral.sh/uv/)):
+In short (Ubuntu 24.04; [uv](https://docs.astral.sh/uv/) installs Python 3.12):
 
 ```bash
 git clone https://github.com/kiariegabriel/perch-hoplite-studio.git
 cd perch-hoplite-studio
 uv sync --locked --extra gpu --extra test   # or --extra cpu without an NVIDIA GPU
-.venv/bin/hoplite-studio serve              # opens http://localhost:8765 (or the next free port)
-.venv/bin/hoplite-studio update             # later: get the latest version
 ```
 
-`uv.lock` fixes the exact version of every package (and Perch Hoplite is pinned
-to a tested commit in `pyproject.toml`), so every computer runs the same set.
-To upgrade Hoplite or other packages: change `pyproject.toml`, run `uv lock`,
-run the tests, then commit and push.
+`uv.lock` fixes the exact version of every package, and Perch Hoplite is
+pinned to a tested commit, so every computer runs the same set.
 
-## Start the GUI
+## Start and stop Studio
 
 ```bash
-hoplite-studio serve --db /path/to/db_folder        # opens http://localhost:8765 (or the next free port)
-hoplite-studio serve --audio-root /new/audio/place  # if the audio has moved
+.venv/bin/hoplite-studio serve
 ```
 
-The server listens on this computer only. On an Azure VM, connect with an SSH
-tunnel: `ssh -L 8765:localhost:8765 <vm>` then open http://localhost:8765.
-The second number is the port Studio printed on the VM; the first is the
-port on your computer (pick a free one, e.g. `ssh -L 8780:localhost:8765 <vm>`
-and open http://localhost:8780, if a local Studio already uses 8765).
+Your browser opens Studio at http://localhost:8765. You don't need a
+database to start: with none open, Studio shows **1 · Embed audio**, where
+you make one, or you open an existing one (see [Open a database](#open-a-database)).
 
-If port 8765 is already taken (for example by a VS Code or SSH port forward
-to a VM), Studio uses the next free port (8766, …) and says so. If a Studio
-is already running, it is opened in the browser instead of starting a second
-one. `--port N` asks for one port exactly (an error if it is busy).
+* **Type your name** (top right) before labelling. Every label records who
+  made it.
+* Studio runs only on this computer. Keep the terminal window open while you
+  work.
+* If port 8765 is already used by another program, Studio uses the next free
+  one (8766, …) and prints the address. If Studio is already running, the
+  browser simply opens it instead of starting a second copy.
+* **To stop Studio, press Ctrl+C once** in its terminal window. It stops any
+  running job, saves, and closes within a few seconds. Labels are saved the
+  moment you make them.
+* **To update:** stop Studio, run `.venv/bin/hoplite-studio update`, and start
+  it again. Then reload the browser page with Ctrl+Shift+R.
 
-## Review tab
+## Step 1: Embed audio (make a database)
 
-Go back over segments chosen without a search: add exact call times or other
-species to earlier labels, check other people's labels, or survey random
-segments ("I've labelled everything"; honest "no" examples).
+Embedding runs a model over your recordings and stores a short numeric
+"fingerprint" (an embedding) for every few seconds of audio. Searching and
+classifiers work on these fingerprints, which is why it must be done first.
+It takes a while (about real time on a CPU with Perch v2, much faster with a
+GPU) but only once.
 
-## Agile modelling tab
+1. **Audio to embed.** Choose the folder with your recordings (**Browse…**)
+   and press **Check files**. Studio counts the files, hours, file types and
+   sample rates, lists files it cannot read, and detects dates in file names.
+   * **Which files:** leave it empty to use **all audio files** (.wav, .flac,
+     .mp3, .ogg, .aiff, in any letter case: `.wav`, `.WAV`, `.Wav`) in the
+     folder and every subfolder, at any depth. Other files (.txt, images,
+     unsupported types such as .m4a) are left out and listed, and so are
+     hidden files (names starting with `.`, e.g. macOS `._REC001.WAV` copies).
+     To narrow down, type a pattern: `*` = any name, `**/` = any subfolder
+     depth, e.g. `site_A/**/*.WAV`. A typed pattern is case-sensitive.
+   * **Deployments** (sites or recorders) are the **first-level subfolders** of
+     the folder you choose, so choose the folder whose subfolders are your sites.
+   * If the same recording exists in two types (`REC001.WAV` and
+     `REC001.flac`), Studio warns: both would be embedded.
+2. **Model.** Perch v2 is the default. See [Models](#models).
+3. **Where to save the database.** Choose a folder for the new database and a
+   dataset name (letters, digits, `-`, `_`).
+4. **Start embedding.** The progress card shows chunks done and the time
+   left. The run continues inside Studio, so you can reload or close the page,
+   or use other tabs meanwhile.
+   * **Stop** keeps everything done so far. Start again with the same settings
+     to continue: finished chunks are skipped.
+   * When it finishes, press **Open this database for agile modelling**.
 
-1. **Search** with an uploaded example clip (embedded with the DB's model,
-   e.g. Perch v2), the average of segments already labelled "yes", or any
-   segment via **🔍 Find similar** while labelling.
-2. **Label the results** in the same tab: *List* view (full form: call
-   times, other species, "labelled everything") or *Grid* view (quick
-   Yes/No/Unsure that keeps any details already entered).
-3. **Train** a linear classifier (Hoplite's trainer) on everyone's answers,
-   then review its highest-scoring or borderline segments, or run it on all
-   audio to a CSV (`studio_inference/`). Classifiers are saved in
-   `studio_classifiers/` in Hoplite's format (`.pt`) plus a `.json` report.
+**Adding more audio later.** Choose the same database folder and model.
+Labels, reviews and classifiers in the database are kept.
 
-How answers become training labels (differs from the Hoplite notebook):
+| New recordings are… | Use |
+|---|---|
+| in the **same folder** (e.g. new site folders) | the same folder and the **same dataset name**; only new files are embedded |
+| in a **different folder** | that folder and a **new dataset name** |
+| the same recordings **moved** to another drive | the new folder and the **same dataset name** |
+
+Studio keeps one folder per dataset name, and warns you when a choice would
+point a dataset at the wrong folder or embed recordings a second time.
+Classifier results (CSV files) cover only the audio that existed when you
+ran them, so run the classifier again for the new audio.
+
+**While a database is being embedded**, its folder contains
+`EMBEDDING_IN_PROGRESS.txt`. Studio won't open that database until the run
+ends. Don't open it in other programs either (a Hoplite notebook, a script,
+or a second Studio): two programs writing one database can lose work. The
+file is removed when the run ends; a file left by a crash is ignored
+automatically.
+
+**Speed tips.** Keep the database on a fast local disk. On Windows/WSL,
+keep it in Ubuntu's own folders (e.g. `~/dbs/`) even if the audio stays on
+`/mnt/c/...`.
+
+## Open a database
+
+The **Database** card (or, once a database is open, the database name in the
+toolbar → **📂 Open another database…**) opens any folder that contains
+`hoplite.sqlite`, including databases made with Hoplite's notebooks.
+
+* **The first time** a database is opened, Studio asks you to **Prepare
+  database**. This adds columns for call times, notes and other sounds.
+  Existing labels are kept and notebooks keep working. Back up the database
+  first if it's your only copy.
+* **If the audio has moved** (another drive or computer), open the database,
+  click its name in the toolbar → **⚙ Details & audio folder…**, and enter
+  the folder where the recordings are now. Searching works without the audio;
+  listening needs it.
+* The toolbar under the header shows the open database, its size, and the
+  **📋 Species list**, **⬇ Export labels** and **🗑 Clear labels** buttons.
+
+## Step 2: Agile modelling
+
+1. **Search for a sound** in one of three ways:
+   * **an example clip**: **Choose a file…** with the sound (it is read
+     where it is; nothing is copied), then click its spectrogram or drag the
+     slider to pick the window that contains the sound. The clip is embedded
+     with the database's model.
+   * **the average of everything labelled "yes" so far**, to find more of the
+     same, or
+   * **🔍 Find similar** on any segment while you are labelling.
+2. **Label the results.** Choose between two views:
+   * **List** view gives the full form: is the sound present, exact call
+     times, other sounds in the segment, notes, and "I've labelled everything I
+     can hear".
+   * **Grid** view gives quick Yes/No/Unsure answers, keeping any details
+     already entered.
+3. **Train a classifier** on everyone's Yes/No answers. Tick the sounds to
+   include; each needs some "yes" and some "no" answers. Studio uses
+   Hoplite's linear classifier and saves it in the database folder
+   (`studio_classifiers/`, with a report).
+4. **Use the classifier:**
+   * **Review highest scores** or **Review around logit**. Labelling the
+     uncertain segments (logit 0 = 50% sure) improves the next classifier the
+     fastest.
+   * **Run on all audio → CSV**: writes one row per segment and sound above the
+     chosen threshold (`studio_inference/`).
+
+How answers become training labels:
 
 * A call with exact times counts for a window only if at least 0.5 s of it
-  (or half the call, if shorter) is inside. Notebook labels apply only to
-  their own window; Hoplite's `Window.intersects` also counts neighbours
-  that merely touch.
-* "I've labelled everything" makes every unlisted label a "no" for that segment.
-* Evaluation holds out whole recordings, scores each label only where it
-  has an answer, and weak negatives come only from unlabelled windows
-  (Hoplite's trainer also draws them from the evaluation windows).
+  (or half the call, if shorter) falls inside the window.
+* "I've labelled everything" turns every unlisted sound into a "no" for that
+  segment.
+* Evaluation holds out whole recordings, and scores each sound only where it
+  has an answer.
 
-## Embed audio tab
+## Step 3: Review
 
-Choose the folder with the recordings (**Browse…**), press **Check files**
-(counts files/hours per file type, detects dates in file names),
-pick a model, choose where to save the database, and **Start embedding**.
+Go back over segments chosen *without* a search:
 
-* **Which files:** leave it empty to embed **all audio files** (.wav, .flac,
-  .mp3, .ogg, .aiff, in any letter case: `.wav`, `.WAV`, `.Wav`) in the folder
-  and **every subfolder, at any depth**. Other files (.txt, .csv, images, and
-  types Studio cannot read such as .m4a) are left out and listed; hidden files
-  (names starting with `.`, e.g. macOS `._REC001.WAV` copies) are always left
-  out. Each file is stored by its path inside the chosen folder
-  (`site_A/2024-03/REC001.WAV`). A recording present in two types
-  (`REC001.WAV` and `REC001.flac`) is flagged, since both would be embedded.
-  To narrow down, type a pattern instead: `*` = any name, `**/` = any
-  subfolder depth, e.g. `**/*.flac` or `site_A/*.WAV`; a typed pattern is
-  case-sensitive.
+* **Segments that already have a label**: add exact call times or other
+  sounds to earlier Yes/No labels, or check someone else's labels.
+* **Random segments**: list everything you hear ("I've labelled everything").
+  This gives honest "no" examples that a search would never show, and
+  optionally asks about one specific sound.
 
-* **Deployments = first-level subfolders** of the chosen folder, so choose
-  the folder whose subfolders are your sites/recorders.
-* **Stop** keeps everything done so far; start again with the same settings
-  to continue (finished chunks are skipped, not re-embedded). Closing Studio
-  with **Ctrl+C** does the same: it stops a running embedding, saves it, then
-  closes (Hoplite itself only saves every 128 batches, so a hard stop could
-  lose up to 4,096 chunks of work). **One Ctrl+C is enough at any time**: a
-  "Check files" or folder listing in progress stops at once, and Studio never
-  waits more than 10 s for an open request. Pressing again closes at once
-  (still saving the database first).
-* To add more audio later, choose the same database folder and model.
-  Labels, reviews and classifiers already in the database are kept; if the
-  database is open in Studio it is closed during the run and reopened after.
-  New files in the **same folder**: use the same dataset name (only the new
-  files are embedded). Recordings in **another folder**: use a **new dataset
-  name**. Studio keeps one folder per dataset name, so reusing a name with
-  another folder means "the audio moved there" and is warned about.
-  Using a new name for a folder that is already in the database (or a folder
-  inside/around it) would embed those recordings a second time; Studio warns.
-  Classifier scores for the new audio need the classifier to be run again.
-* While a database is being embedded, Studio will not open it; do not open
-  it in other programs either (a Hoplite notebook, a script, or a second
-  Studio started with another `--port`). Each program keeps its own copy of
-  the search index in memory, and the last one to save would overwrite the
-  other's additions.
-  During a run the database folder holds `EMBEDDING_IN_PROGRESS.txt`; every
-  Studio refuses to open or embed into a database with this file, and it is
-  removed when the run ends. A file left by a crash is ignored automatically
-  on the same computer (its process is gone); you may also delete it.
-* Models offered: Perch v2 (default), BirdNET 3.0, BirdNET 2.4, Perch v1,
-  SurfPerch, multispecies whale. Without a GPU, Perch v2 embeds at roughly real
-  time; BirdNET 3.0 is much faster on a CPU (see below).
+**Resume where I stopped** continues an unfinished review.
 
-### BirdNET 3.0
+## Species list, exporting and clearing labels
 
-BirdNET 3.0 ("BirdNET+ V3.0 Global 12K", 11,709 species, mostly birds) looks
-at **3 s windows at 32 kHz** and gives 1,280 numbers per window. Studio runs
-the official ONNX file with ONNX Runtime and gets exactly what the official
-`birdnet` package gets (checked: cosine similarity 1.0 on real recordings).
+**📋 Species list.** Each database has its own list of sounds
+(`studio_labels.csv` next to `hoplite.sqlite`). A new database starts with
+general sound classes (wind, rain, engine, silence, …) plus any labels
+already in it. Species are region-specific, so each project adds its own:
 
-* **First use downloads the model** (345 MB) from
-  [Zenodo](https://zenodo.org/records/24362980) and checks its SHA-256. It is
-  kept in `~/.cache/hoplite-studio/models/` (set `HOPLITE_STUDIO_MODEL_DIR` to
-  use another folder). Offline computer: put `BirdNET+_V3.0_Global_12K_FP32.onnx`
-  in that folder yourself.
-* **GPU:** used when there is one (`onnxruntime-gpu`, which uses the CUDA 12
-  libraries TensorFlow installs), but only after a check: when the model
-  loads, Studio embeds test sounds on the GPU and on the CPU and uses the
-  CPU if they differ. Studio also forbids NVIDIA's reduced-precision TF32
-  maths (`NVIDIA_TF32_OVERRIDE=0`): on an RTX 3060 it otherwise changed
-  BirdNET 3.0 embeddings for batches of 24+ segments. Embeddings made on a
-  GPU therefore match those made on a CPU. Without one it runs on the CPU, still
-  fast: 21 minutes of audio took 11 s on a 20-thread laptop CPU (i9-13900H).
-* The database records the model as `birdnet_v3.0`. Hoplite's own notebooks do
-  not know this model, so they can open such a database but cannot embed new
-  query clips with it; Studio can.
-* The model is licensed Apache 2.0 with the BirdNET team's acceptable use
-  policy (see the Zenodo page). Studio does not include the model; it downloads it.
-
-Differences from Hoplite's notebook embedding: model calls run one at a time
-on the GPU (benchmark on an 8 GB RTX 4060, 6.1 h of audio: ~100 s and ~2.4 GB
-one-at-a-time vs ~170 s and ~5.5 GB with Hoplite's 8 parallel calls; parallel
-calls can also run out of memory when another process shares the GPU); no per-thread
-copies of the database; files that produce no embeddings are listed;
-TensorFlow only takes the GPU memory it needs (`TF_FORCE_GPU_ALLOW_GROWTH`).
-
-* **One input size for Perch models.** Perch v2's GPU model is compiled once
-  for every new number of 5 s windows it is given, which takes several
-  seconds of CPU time (7.5–10.5 s on an RTX 4060; a size it has seen takes
-  0.05 s). Recordings of many different lengths therefore spent most of their
-  time compiling. Studio pads each chunk of a Perch-family model (Perch v2,
-  Perch v1, SurfPerch) with silence to the full chunk length and keeps only
-  the real windows, so the model compiles once. Embeddings are identical; the
-  23-file lion/hyena test folder went from 89 s to 19 s on an RTX 3060.
-* **Fast duplicate check when adding to a database.** When a recording is
-  already in the database (every recording after Stop and Start, because a
-  run registers all recordings when it begins, and when adding to an
-  existing database), Hoplite checks each new window against all stored
-  windows of that recording with a Python comparison per row, holding
-  Python's lock meanwhile. That made database writes about 50× slower and
-  starved the GPU (a WSL RTX 3060 run managed ~110 chunks/min after a
-  Stop/Start, while the model alone ran at ~720 and loading at ~890). Studio reads a recording's windows once and compares them in
-  numpy with Hoplite's exact rule (same recording, offsets within 1e-6), so
-  the same windows are skipped; a resumed test run went from 585 to 2,039
-  chunks/min.
-* **No TF32 on the GPU.** NVIDIA's reduced-precision TF32 maths (on RTX 30xx
-  and newer) can make GPU embeddings differ from CPU embeddings. Studio turns
-  it off for every model (`NVIDIA_TF32_OVERRIDE=0`; set it yourself to
-  override), so a database embedded on a GPU can be searched from a laptop
-  without one. Cost: Perch v2 about 8% slower; see BirdNET 3.0 above for why
-  it matters.
-
-## Species / sound list
-
-Each database has its own `studio_labels.csv` next to `hoplite.sqlite`
-(columns: `label, display_name, category, scientific_name, aliases`). A new
-database starts with the **sound classes only** (wind, rain, engine, silence,
-anthropophony, geophony, biophony, …; `src/hoplite_studio/data/non_event_labels.csv`)
-plus any labels already used in it. Species are region-specific, so each
-project adds its own:
-
-* **＋ Add a new sound**: at the bottom of any species search box. For an
-  animal the scientific name is required (it becomes the permanent id,
-  `Crocuta crocuta` -> `crocuta_crocuta`); exact duplicates are refused and
-  similar entries are suggested ("Use this"). Guidelines are in the form.
-* **Species list → Load a list from a file**: a CSV (`display_name` or
-  "common name", `scientific_name`, optional `category`, `aliases`; a template
-  is offered) or a BirdNET labels file (`Scientific name_Common Name` per
-  line). A preview shows what will change. Loading only adds: nothing is
-  removed or renamed; an entry with the same id or scientific name gains the
-  new names as search words.
+* **＋ Add a new sound** at the bottom of any species search box. For an
+  animal, the scientific name is required and becomes the permanent id
+  (`Crocuta crocuta` → `crocuta_crocuta`). Similar entries are suggested, and
+  exact duplicates are refused.
+* **Load a list from a file**: a CSV (`display_name` or "common name",
+  `scientific_name`, optional `category`, `aliases`; a template is offered) or
+  a BirdNET labels file. A preview shows what will change. Loading only adds;
+  nothing is removed or renamed.
 * **Load example list (Kenya)**: 164 Kenyan birds plus lion, spotted hyena and
   African savanna elephant.
+* **Remove** an entry added by mistake. This is refused while labels use it.
 
-* **Remove an entry** added by mistake (Species list panel); refused while
-  any labels use it.
+Annotators search by common name, scientific name or other names. The CSV can
+also be edited in Excel; Studio notices the change.
 
-The file can also be edited in Excel; Studio notices the change. Annotators
-search by common name, scientific name or other names.
+**⬇ Export labels** downloads every label as a CSV spreadsheet.
 
-## Database toolbar
+**🗑 Clear labels** deletes labels in bulk, filtered by sound, annotator and
+answer (yes/no/unsure). A preview shows what will go, and you confirm by
+typing the sound's name. The deleted rows are first saved to `label_backups/`
+in the database folder, and **Undo** puts them back. Segments marked "I've
+labelled everything" that lose some of their labels also lose that mark, so a
+cleared sound isn't treated as absent in training (Undo restores it too).
 
-Under the green header, a toolbar shows the open database (click its name
-for the folder path, recent databases, "Open another database…" and the
-audio-folder settings), its size, and **📋 Species list**, **⬇ Export
-labels** and **🗑 Clear labels**. It stays at the top while scrolling; ▴
-minimises it to just the database name (remembered by the browser).
+## Models
 
-## Clearing labels
+| Model | Best for | Window | Notes |
+|---|---|---|---|
+| **Perch v2** (default) | birds, insects, amphibians, mammals and more | 5 s | fast on a GPU; about real time on a CPU |
+| **BirdNET 3.0** | birds plus other animals (11,709 species) | 3 s | downloads 345 MB on first use; fast even on a CPU |
+| BirdNET 2.4 | birds | 3 s | runs on the CPU only |
+| Perch v1 (perch_8) | birds | 5 s | older; for matching earlier work |
+| SurfPerch | coral reefs, underwater sound | 5 s | |
+| Multispecies whale | whales and other marine mammals | 5 s | |
 
-**🗑 Clear labels** in the database toolbar deletes labels in bulk, filtered by
-class, annotator and answer (yes/no/unsure). Clearing a class removes every
-label of that class, whether it was the search target or noted as another
-sound, and leaves the other classes alone. An option also removes the other
-sounds saved in the same reviews; the preview lists them. You confirm by
-typing the class name (or `DELETE`). Before deleting, the rows are saved to
-`label_backups/` in the database folder (a restorable `.json` and a readable
-`.csv`); **Undo** puts them back. Segments marked "I've labelled everything"
-that lose only some labels have that mark removed (restored by Undo), so a
-cleared class is not treated as absent in training.
+A database holds one model. Embeddings from different models can't be mixed,
+so Studio refuses to add audio with another model.
 
-Since schema v2, each label saved from an Agile-modelling search also records
-what was being searched for (`query_label`). Older labels have it empty.
-Databases from older Studio versions are upgraded automatically when opened
-(one empty column is added; notebooks are unaffected).
+**BirdNET 3.0** ("BirdNET+ V3.0 Global 12K") runs the official ONNX file and
+gives exactly what the official `birdnet` package gives.
+* **Download:** the model is fetched from
+  [Zenodo](https://zenodo.org/records/24362980) the first time you use it, and
+  its SHA-256 checksum is verified. It is kept in
+  `~/.cache/hoplite-studio/models/` (or `HOPLITE_STUDIO_MODEL_DIR`). For an
+  offline computer, put `BirdNET+_V3.0_Global_12K_FP32.onnx` there yourself.
+* **Licence:** the model is licensed Apache 2.0, with the BirdNET team's
+  acceptable use policy. Studio does not include the model.
+* **Hoplite's notebooks** can open a BirdNET 3.0 database made by Studio, but
+  can't embed new query clips with it.
 
-## Prepare a database
+**GPU accuracy.** Studio turns off NVIDIA's reduced-precision TF32 maths,
+so embeddings made on a GPU match those made on a CPU. A database embedded on
+a GPU can therefore be searched from a laptop without one. BirdNET 3.0 also
+compares GPU and CPU results on test sounds when it loads, and uses the CPU if
+they differ. The terminal says which it uses.
 
-```bash
-hoplite-studio migrate /path/to/db_folder     # folder containing hoplite.sqlite
-```
+## What is stored where
 
-Safe to run twice. Existing labels become `extent='segment'`, `exhaustive=0`.
-Back up first if it's your only copy.
+Everything lives in the database folder:
+
+| File / folder | What it is |
+|---|---|
+| `hoplite.sqlite` | recordings, segments and labels (Hoplite's format) |
+| `usearch.index` | the embeddings and the search index |
+| `studio_labels.csv` | this database's species / sound list |
+| `studio_classifiers/` | trained classifiers (`.pt`, Hoplite's format) and their reports (`.json`) |
+| `studio_inference/` | CSV results of running a classifier on all audio |
+| `label_backups/` | labels removed with **Clear labels** (restorable) |
+| `EMBEDDING_IN_PROGRESS.txt` | only while an embedding run is writing |
+
+Audio is not copied. The database remembers each recording's path inside the
+folder it was embedded from.
+
+**Labels** are rows in Hoplite's own `annotations` table (one row per sound per
+reviewed segment), so Hoplite's notebooks can read them. Studio adds these
+columns:
+
+| Column | Meaning |
+|---|---|
+| `extent` | `call` = the annotator typed start/end times; `segment` = the row covers the whole segment |
+| `segment_offsets` | the reviewed segment, `[start, end]` in recording seconds |
+| `segment_id` | links all rows saved from one review |
+| `exhaustive` | 1 = "I've labelled everything I can hear in this segment" |
+| `note`, `segment_note` | free text about this sound / about the whole segment |
+| `annotated_at` | when it was saved |
+| `query_label` | what was being searched for when the row was saved in Agile modelling (empty from the Review tab and in older rows) |
+
+`offsets` are always stored in recording time; the GUI shows times within the
+segment (0–5 s). The annotator's name is Hoplite's `provenance`.
+
+## Command line reference
+
+All commands are `.venv/bin/hoplite-studio <command>` (or just
+`hoplite-studio` if the environment is activated).
+
+| Command | What it does |
+|---|---|
+| `serve` | start Studio and open the browser |
+| `serve --db FOLDER` | start with this database open |
+| `serve --audio-root FOLDER` | the audio now lives in FOLDER (the same as **Audio folder** in the GUI) |
+| `serve --port N` | use exactly port N (an error if it is busy) |
+| `serve --no-browser` | don't open a browser |
+| `update` | get the latest Studio and the matching packages |
+| `migrate FOLDER` | prepare a database for Studio (the same as **Prepare database**) |
+| `export-labels FOLDER [-o FILE]` | write all labels of a database to a CSV file |
 
 ## How Studio differs from Hoplite, and why
 
@@ -273,15 +314,16 @@ observations have not yet been reported to the Hoplite team.
 
 | What Studio does differently | Why (what was observed) | Upstream |
 |---|---|---|
-| **Fast duplicate check** when writing to a database that already has the recording (every run after Stop/Start, and when adding audio) | Hoplite checks each new window against every stored window of the recording, one Python comparison per row while holding Python's lock. Writes were ~50× slower (about 390 vs 20,000 chunks/min). A real run on an RTX 3060 managed ~110 chunks/min after a restart, with the GPU idle most of the time, although the model alone ran at ~720 and loading at ~890 chunks/min. Studio applies Hoplite's exact rule (same recording, times within 1 µs) with one database query per recording, so the same windows are kept and skipped. | still present |
+| **Fast duplicate check** when writing to a database that already has the recording (every run after Stop/Start, and when adding audio) | Hoplite checks each new window against every stored window of the recording, one Python comparison per row while holding Python's lock. Writes were ~50× slower (about 390 vs 20,000 chunks/min). A real run on an RTX 3060 managed ~110 chunks/min after a restart, with the GPU idle most of the time, although the model alone ran at ~720 and loading at ~890 chunks/min. Studio applies Hoplite's exact rule (same recording, times within 1 µs) with one database query per recording, so the same windows are kept and skipped. A resumed test run went from 585 to 2,039 chunks/min. | still present |
 | **Real resume**: chunks already in the database are skipped *before* loading and embedding | Hoplite has no resume step of its own: a second run over the same audio loads and embeds every chunk again and discards the duplicates only when writing. | Hoplite only skips at write time |
 | **Silent windows become zeros** | Hoplite's peak normalisation divides with NumPy's `where=` but no `out=`, so windows with no signal (digital silence, or a constant value) are left "uninitialised" by NumPy's rules, and NumPy warns about it every time. In our tests they came out as zeros (800 tries), so we have **not** seen wrong embeddings; Studio makes zeros guaranteed. | still present |
-| **No TF32 on NVIDIA GPUs, plus a GPU-vs-CPU check for BirdNET 3.0** | TF32 (reduced-precision maths on RTX 30xx and newer) made BirdNET 3.0 GPU embeddings differ from CPU ones: cosine ~0.999 on an RTX 4060, and as low as 0.56 on test noise on an RTX 3060, where batches of 24+ used TF32 even with it switched off in ONNX Runtime. In BirdNET-Analyzer, which uses the same model and default settings, TF32 changed 7 of 313 detections. Perch v2 is barely affected (0.999999). | Hoplite added its own BirdNET 3.0 on 2026-12-11; it runs with ONNX Runtime's defaults, i.e. TF32 **on** |
-| **Perch chunks padded to one length** | Perch v2's GPU model compiles once for every new input length (7.5–10.5 s each); recordings of varied lengths spent most of their time compiling. Embeddings are identical; a test folder went from 89 s to 19 s. | still present |
-| **Model calls one at a time on the GPU; no per-thread database copies** | Hoplite's 8 parallel model calls used ~5.5 GB of GPU memory vs ~2.4 GB, were slower (~170 s vs ~100 s for 6.1 h of audio), and can run out of memory. Each audio thread also opened its own database copy, loading the whole search index again. | still present |
+| **No TF32 on NVIDIA GPUs, plus a GPU-vs-CPU check for BirdNET 3.0** | TF32 (reduced-precision maths on RTX 30xx and newer) made BirdNET 3.0 GPU embeddings differ from CPU ones: cosine ~0.999 on an RTX 4060, and as low as 0.56 on test noise on an RTX 3060, where batches of 24+ used TF32 even with it switched off in ONNX Runtime. In BirdNET-Analyzer, which uses the same model and default settings, TF32 changed 7 of 313 detections. Perch v2 is barely affected (0.999999), and costs about 8% more time with TF32 off. | Hoplite added its own BirdNET 3.0 on 2026-12-11; it runs with ONNX Runtime's defaults, i.e. TF32 **on** |
+| **Perch chunks padded to one length** | Perch v2's GPU model compiles once for every new number of 5 s windows it is given (7.5–10.5 s each, vs 0.05 s for a size it has seen), so recordings of varied lengths spent most of their time compiling. Studio pads short chunks with silence to the full chunk length, and keeps only the real windows. Each window is computed on its own, so embeddings are identical; a 23-file test folder went from 89 s to 19 s. | still present |
+| **Model calls one at a time on the GPU; no per-thread database copies** | Hoplite's 8 parallel model calls used ~5.5 GB of GPU memory vs ~2.4 GB, were slower (~170 s vs ~100 s for 6.1 h of audio), and can run out of memory. Each audio thread also opened its own database copy, loading the whole search index again. TensorFlow takes only the GPU memory it needs. | still present |
 | **"All audio files"**: every audio type and letter case, at any folder depth, with hidden files skipped | Hoplite takes one file pattern per dataset, and a pattern is case-sensitive (`*.wav` misses `.WAV`). Studio lists the files itself and passes them to Hoplite's normal chunking. | by design |
 | **In-use marker** `EMBEDDING_IN_PROGRESS.txt` while a database is being written | Two programs writing one database each keep their own copy of the search index in memory, and the last one to save overwrites the other's additions. | not in Hoplite |
-| **Saves on Ctrl+C** | Hoplite saves every 128 batches (4,096 chunks); a hard stop could lose that much work. | not in Hoplite |
+| **Saves on Ctrl+C**; files that produce no embeddings are listed | Hoplite saves every 128 batches (4,096 chunks), so a hard stop could lose that much work, and it skips unreadable files silently. | not in Hoplite |
+| **Training labels from call times** | A call counts for a window only if ≥ 0.5 s of it (or half the call) is inside, where Hoplite's `Window.intersects` also counts windows that merely touch it. Evaluation holds out whole recordings, and weak negatives come only from unlabelled windows (Hoplite's trainer also draws them from the evaluation windows). | by design |
 
 **Tried and not kept:** reading each recording into memory once, instead of
 Hoplite's chunk-by-chunk reading. Embeddings were identical and loading was
@@ -297,8 +339,11 @@ with the CPU (TF32).
 ## Development
 
 ```bash
-python -m pytest tests     # 181 tests; browser checks: tests/browser/README.md
+.venv/bin/python -m pytest tests     # 181 tests; browser checks: tests/browser/README.md
 ```
+
+To upgrade Hoplite or other packages: change `pyproject.toml`, run `uv lock`,
+run the tests, then commit.
 
 ## License and citation
 
