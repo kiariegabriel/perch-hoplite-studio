@@ -44,8 +44,6 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 source $HOME/.local/bin/env
 ```
 
-(The repository is public, so no GitHub login is needed to install or update.)
-
 ## 4. Get the code
 
 ```bash
@@ -78,13 +76,16 @@ This creates `.venv` inside the folder with exactly the package versions in
 ~/repos/perch-hoplite-studio/.venv/bin/hoplite-studio serve
 ```
 
-Your browser opens Studio (on WSL the Windows browser). The address is printed
-in the Ubuntu window ("Perch Hoplite Studio is running at …"), usually
+Your browser opens Studio (on WSL, the Windows browser). The address is
+printed in the Ubuntu window ("Perch Hoplite Studio is running at …"), usually
 http://localhost:8765; if the browser does not open, type that address in
-Chrome/Edge. Keep the window open; **Ctrl+C** stops Studio (a running
-embedding is stopped and saved first; start it again later to continue).
-One press is enough, whatever Studio is doing; it says "Closing Perch
-Hoplite Studio…" at once and closes within a few seconds.
+Chrome/Edge. Keep the Ubuntu window open while you work.
+
+**To stop Studio, press Ctrl+C once** in the Ubuntu window. A running
+embedding is stopped and saved first (start it again later to continue).
+
+**Next:** the [user guide](../README.md#step-1-embed-audio-make-a-database)
+walks through the tabs, starting with making a database from your recordings.
 
 Shortcut (once):
 
@@ -96,37 +97,39 @@ source ~/.bashrc
 
 ## 8. Updating
 
+First stop Studio (Ctrl+C in its window), then:
+
 ```bash
 studio-update     # = hoplite-studio update
 ```
 
-It downloads the latest version, makes the installed packages match
-`uv.lock` (keeping GPU or CPU as installed), and tells you whether to
-**restart Studio** or just **reload the page**. Stop Studio (Ctrl+C) before
-updating. If it says you have local
-changes, you edited files in the folder: keep a copy of anything you need,
-then undo them (`git status` shows them; `git restore <file>` undoes one).
+It downloads the latest version and makes the installed packages match
+`uv.lock` (keeping GPU or CPU as installed). Start Studio again and reload the
+browser page once with **Ctrl+Shift+R**. If it says you have local changes,
+you edited files in the folder: keep a copy of anything you need, then undo
+them (`git status` shows them; `git restore <file>` undoes one).
 
-## 9. Your data
+## 9. Your data on WSL
 
-* On WSL, Windows drives are under `/mnt`: `C:\...` → `/mnt/c/...`, an external
-  drive `E:` → `/mnt/e/...`. Studio's **Browse…** button has a **/mnt** shortcut.
-* Reading audio from `/mnt/...` is slower than from Ubuntu's own folders; for
-  big embedding jobs copy the audio into Ubuntu first (e.g. `~/audio/`).
-* To use a database made on another computer: copy the whole database folder
-  (it contains `hoplite.sqlite` and `usearch.index`), open it in Studio, and if
-  the audio is in a different place, set it under **Database → Audio folder**.
-* Keep **databases** in Ubuntu's own folders (e.g. `~/dbs/`), even when the
-  audio stays on `/mnt/...`: a database is read and written in many small
-  pieces, which is slow on `/mnt`, and its file locking is less reliable there.
-* **While a database is being embedded** its folder contains
-  `EMBEDDING_IN_PROGRESS.txt`. Until that file is gone, do not open the
-  database anywhere else: not in a Hoplite notebook or script, and not in a
-  second Studio. Every Studio refuses to open it or embed into it while the
-  file is there (it says which run is writing it). The file is removed when
-  the run finishes, is stopped, or Studio is closed with Ctrl+C. If the
-  computer crashed or the Ubuntu window was closed during a run, the leftover
-  file is ignored automatically; you may also delete it.
+* Windows drives are under `/mnt`: `C:\...` → `/mnt/c/...`, an external drive
+  `E:` → `/mnt/e/...`. Studio's **Browse…** button has a **/mnt** shortcut.
+* **Audio can stay on the Windows drive** (`/mnt/...`). Studio reads it fast
+  enough there; there is no need to copy recordings into Ubuntu.
+* **Keep databases in Ubuntu's own folders** (e.g. `~/dbs/`). A database is
+  read and written in many small pieces, which is slow on `/mnt`, and its
+  file locking is less reliable there.
+* **Long embedding runs:** keep the laptop plugged in and set Windows not to
+  sleep while plugged in (Settings → System → Power). Sleep, a restart for
+  updates or closing the Ubuntu window ends the run; it is saved regularly,
+  and starting it again with the same settings continues where it stopped.
+* **While a database is being embedded**, don't open it anywhere else (a
+  Hoplite notebook, a script, a second Studio); its folder then contains
+  `EMBEDDING_IN_PROGRESS.txt`. See the
+  [user guide](../README.md#step-1-embed-audio-make-a-database).
+* **A database from another computer:** copy the whole database folder (it
+  contains `hoplite.sqlite` and `usearch.index`) and open it in Studio. If the
+  audio is in a different place, click the database name in the toolbar →
+  **⚙ Details & audio folder…** and enter where the recordings are now.
 * Databases, audio, classifiers and CSV results are never part of the GitHub
   repository; share them separately.
 
