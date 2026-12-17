@@ -42,3 +42,5 @@ shots/
 
 # Internal working log (organisation details, local paths): kept local only
 docs/DEVLOG.md
+# Drafts of issues for upstream Hoplite, until they are posted: kept local only
+docs/HOPLITE_ISSUE_DRAFTS.md

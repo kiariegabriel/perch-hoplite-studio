@@ -188,8 +188,8 @@ TensorFlow only takes the GPU memory it needs (`TF_FORCE_GPU_ALLOW_GROWTH`).
   existing database), Hoplite checks each new window against all stored
   windows of that recording with a Python comparison per row, holding
   Python's lock meanwhile. That made database writes about 50× slower and
-  starved the GPU (a WSL RTX 3060 run fell from ~256 to ~110 chunks/min after
-  a Stop/Start). Studio reads a recording's windows once and compares them in
+  starved the GPU (a WSL RTX 3060 run managed ~110 chunks/min after a
+  Stop/Start, while the model alone ran at ~720 and loading at ~890). Studio reads a recording's windows once and compares them in
   numpy with Hoplite's exact rule (same recording, offsets within 1e-6), so
   the same windows are skipped; a resumed test run went from 585 to 2,039
   chunks/min.
@@ -263,10 +263,41 @@ hoplite-studio migrate /path/to/db_folder     # folder containing hoplite.sqlite
 Safe to run twice. Existing labels become `extent='segment'`, `exhaustive=0`.
 Back up first if it's your only copy.
 
+## How Studio differs from Hoplite, and why
+
+Studio uses Perch Hoplite's database, models and trainer as they are, and stays
+compatible with Hoplite's notebooks. In a few places it changes how Hoplite is
+*called*, because measurements showed a problem. "Upstream" says whether the
+issue is still in Hoplite's own code (main branch, checked 2026-12-17). These
+observations have not yet been reported to the Hoplite team.
+
+| What Studio does differently | Why (what was observed) | Upstream |
+|---|---|---|
+| **Fast duplicate check** when writing to a database that already has the recording (every run after Stop/Start, and when adding audio) | Hoplite checks each new window against every stored window of the recording, one Python comparison per row while holding Python's lock. Writes were ~50× slower (about 390 vs 20,000 chunks/min). A real run on an RTX 3060 managed ~110 chunks/min after a restart, with the GPU idle most of the time, although the model alone ran at ~720 and loading at ~890 chunks/min. Studio applies Hoplite's exact rule (same recording, times within 1 µs) with one database query per recording, so the same windows are kept and skipped. | still present |
+| **Real resume**: chunks already in the database are skipped *before* loading and embedding | Hoplite has no resume step of its own: a second run over the same audio loads and embeds every chunk again and discards the duplicates only when writing. | Hoplite only skips at write time |
+| **Silent windows become zeros** | Hoplite's peak normalisation divides with NumPy's `where=` but no `out=`, so windows with no signal (digital silence, or a constant value) are left "uninitialised" by NumPy's rules, and NumPy warns about it every time. In our tests they came out as zeros (800 tries), so we have **not** seen wrong embeddings; Studio makes zeros guaranteed. | still present |
+| **No TF32 on NVIDIA GPUs, plus a GPU-vs-CPU check for BirdNET 3.0** | TF32 (reduced-precision maths on RTX 30xx and newer) made BirdNET 3.0 GPU embeddings differ from CPU ones: cosine ~0.999 on an RTX 4060, and as low as 0.56 on test noise on an RTX 3060, where batches of 24+ used TF32 even with it switched off in ONNX Runtime. In BirdNET-Analyzer, which uses the same model and default settings, TF32 changed 7 of 313 detections. Perch v2 is barely affected (0.999999). | Hoplite added its own BirdNET 3.0 on 2026-12-11; it runs with ONNX Runtime's defaults, i.e. TF32 **on** |
+| **Perch chunks padded to one length** | Perch v2's GPU model compiles once for every new input length (7.5–10.5 s each); recordings of varied lengths spent most of their time compiling. Embeddings are identical; a test folder went from 89 s to 19 s. | still present |
+| **Model calls one at a time on the GPU; no per-thread database copies** | Hoplite's 8 parallel model calls used ~5.5 GB of GPU memory vs ~2.4 GB, were slower (~170 s vs ~100 s for 6.1 h of audio), and can run out of memory. Each audio thread also opened its own database copy, loading the whole search index again. | still present |
+| **"All audio files"**: every audio type and letter case, at any folder depth, with hidden files skipped | Hoplite takes one file pattern per dataset, and a pattern is case-sensitive (`*.wav` misses `.WAV`). Studio lists the files itself and passes them to Hoplite's normal chunking. | by design |
+| **In-use marker** `EMBEDDING_IN_PROGRESS.txt` while a database is being written | Two programs writing one database each keep their own copy of the search index in memory, and the last one to save overwrites the other's additions. | not in Hoplite |
+| **Saves on Ctrl+C** | Hoplite saves every 128 batches (4,096 chunks); a hard stop could lose that much work. | not in Hoplite |
+
+**Tried and not kept:** reading each recording into memory once, instead of
+Hoplite's chunk-by-chunk reading. Embeddings were identical and loading was
+2.4× faster on a local disk, but on WSL's `/mnt/c` it was *slower* (630 vs
+888 chunks/min, because one thread read a whole file while the others waited)
+and loading turned out not to be the bottleneck. It was reverted; Studio reads
+audio exactly as Hoplite does.
+
+None of these changes alter what a model computes. Where a change could, the
+embeddings were compared bit for bit with Hoplite's own path (identical), or
+with the CPU (TF32).
+
 ## Development
 
 ```bash
-python -m pytest tests     # 159 tests; browser checks: tests/browser/README.md
+python -m pytest tests     # 181 tests; browser checks: tests/browser/README.md
 ```
 
 ## License and citation
