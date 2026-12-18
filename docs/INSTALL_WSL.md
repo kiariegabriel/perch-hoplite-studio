@@ -135,6 +135,21 @@ them (`git status` shows them; `git restore <file>` undoes one).
   contains `hoplite.sqlite` and `usearch.index`) and open it in Studio. If the
   audio is in a different place, click the database name in the toolbar →
   **⚙ Details & audio folder…** and enter where the recordings are now.
+* **Large databases need memory.** WSL may use only half of the computer's
+  memory by default, and opening a database loads its search index (about
+  3 GB per 1,000 hours of audio with BirdNET 3.0; see the
+  [user guide](../README.md#step-1-embed-audio-make-a-database)). For large
+  projects, raise the limit: in Windows, create `C:\Users\<you>\.wslconfig`
+  (in Notepad, save as "All files" so it does not become `.wslconfig.txt`):
+  ```ini
+  [wsl2]
+  memory=24GB
+  swap=8GB
+  ```
+  then run `wsl --shutdown` in PowerShell and reopen Ubuntu; `free -h` shows
+  the new total. Choose about 8 GB less than the computer has, so Windows
+  keeps enough. This is a ceiling, not a reservation: Windows has all the
+  memory when WSL is not using it.
 * Databases, audio, classifiers and CSV results are never part of the GitHub
   repository; share them separately.
 
@@ -142,6 +157,7 @@ them (`git status` shows them; `git restore <file>` undoes one).
 
 | Problem | Fix |
 |---|---|
+| Installing uv ends with `bash: …/.local/bin/env: No such file or directory` | harmless: uv is installed. Check with `uv --version`; if that says "command not found", run `export PATH="$HOME/.local/bin:$PATH"` and add the same line to `~/.bashrc` |
 | `wsl --list --verbose` shows VERSION 1 | `wsl --set-version Ubuntu-24.04 2` |
 | `git clone` asks for a password / "not found" | check the address: https://github.com/kiariegabriel/perch-hoplite-studio.git |
 | `nvidia-smi: command not found` in WSL | update the Windows NVIDIA driver; do not install one in Ubuntu |
@@ -152,6 +168,7 @@ them (`git status` shows them; `git restore <file>` undoes one).
 | Task Manager shows the NVIDIA GPU at 0% while embedding | its default graph shows 3D graphics, not computing: pick "Cuda" or "Compute" in one of the GPU graph's menus. The embedding result line says "on the GPU" or "on the CPU" |
 | Browser shows the old page after an update | reload once with **Ctrl+Shift+R** |
 | "This database is being embedded right now" when opening a database | an embedding run (in this or another Studio) is writing it: wait until it finishes, or stop it in the Embed audio tab of the Studio running it. If no run is going on, the leftover `EMBEDDING_IN_PROGRESS.txt` is ignored on its own; restarting Studio or deleting that file also clears it |
+| The page says "Lost contact with Studio" and the Ubuntu window shows `Killed`, or Studio is gone | Studio ran out of memory (check: `sudo dmesg \| grep -i "out of memory"`). Large databases need more memory than WSL gets by default: raise it as described in section 9. What was saved is kept; start the same run again to continue |
 | Something odd after Windows sleep | `wsl --shutdown` in PowerShell, reopen Ubuntu, start Studio again |
 
 ## Without GitHub access

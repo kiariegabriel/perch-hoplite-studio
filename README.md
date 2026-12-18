@@ -19,6 +19,7 @@ compatible with Hoplite's own notebooks.
 
 - [Install](#install)
 - [Start and stop Studio](#start-and-stop-studio)
+- [Use Studio on a remote machine (VM)](#use-studio-on-a-remote-machine-vm)
 - [Step 1: Embed audio (make a database)](#step-1-embed-audio-make-a-database)
 - [Open a database](#open-a-database)
 - [Step 2: Agile modelling](#step-2-agile-modelling)
@@ -71,6 +72,49 @@ you make one, or you open an existing one (see [Open a database](#open-a-databas
 * **Shortcuts:** `bash scripts/add_shortcuts.sh` (add `--no-browser` on a
   server) adds `perch_studio` (start) and `perch_studio_update` (update) to
   your shell.
+
+## Use Studio on a remote machine (VM)
+
+Studio can run on a more powerful computer, such as a cloud VM with a GPU,
+while you use it from your own laptop's browser. Tested on an Azure VM
+(Ubuntu, NVIDIA Tesla T4, AMD EPYC processor) reached over SSH.
+
+1. **On the remote machine**, install exactly as above (in its own folder;
+   it does not touch other Python environments or Jupyter kernels there),
+   then start Studio without a browser:
+   ```bash
+   .venv/bin/hoplite-studio serve --no-browser
+   ```
+   (or `bash scripts/add_shortcuts.sh --no-browser` once, then `perch_studio`).
+2. **On your laptop**, open an SSH tunnel and keep that terminal open:
+   ```bash
+   ssh -L 8765:localhost:8765 <user>@<vm-address>
+   ```
+   then open http://localhost:8765 in your laptop's browser. If a Studio on
+   your laptop already uses 8765, use `-L 8780:localhost:8765` and open
+   http://localhost:8780. VS Code Remote-SSH port forwarding works too.
+3. **Updating** the remote copy: stop it (Ctrl+C), `perch_studio_update`,
+   start it, then Ctrl+Shift+R in the browser. The tunnel can stay open: it
+   forwards to whatever runs on the VM's port 8765.
+
+**Security.** Studio has no login: whoever can reach its address can use it
+with the permissions of the account that started it (see folder names, play
+audio files, add or delete labels). It therefore listens only on the machine
+itself (`127.0.0.1`); the SSH tunnel brings it to your laptop through your
+existing SSH login, and to nobody else.
+* Never start it with `--host 0.0.0.0` on a VM, and never open its port in a
+  firewall or network security group.
+* People who can log into the VM (or run notebooks on it) can reach a Studio
+  running there; if they have their own, more limited accounts, stop Studio
+  when you are not using it.
+* Studio sends nothing out; only downloads (packages, models, updates) leave
+  the VM.
+* A shared Studio for several people needs a proper login in front of it
+  (e.g. an authenticating proxy). Set that up with whoever administers the VM.
+
+The browser keeps Studio's memory (recent databases, forms, the review queue)
+separately for each machine, so a local Studio and a remote one at the same
+address do not mix their paths.
 
 ## Step 1: Embed audio (make a database)
 
@@ -128,6 +172,23 @@ automatically.
 **Speed tips.** Keep the database on a fast local disk. On Windows/WSL,
 keep it in Ubuntu's own folders (e.g. `~/dbs/`) even if the audio stays on
 `/mnt/c/...`.
+
+**Memory for large databases.** Opening or adding to a database loads its
+search index into memory. Its size is windows × numbers per window × 2 bytes:
+
+| Model | Per 1,000 hours of audio |
+|---|---|
+| Perch v2 (5 s windows, 1,536 numbers) | ≈ 2.2 GB |
+| BirdNET 3.0 (3 s windows, 1,280 numbers) | ≈ 3.1 GB |
+| BirdNET 2.4 (3 s windows, 1,024 numbers) | ≈ 2.5 GB |
+
+The same amount is needed on disk (`usearch.index`). Allow a few GB on top for
+Studio and the model. For example, 4,100 hours with BirdNET 3.0 is a 13.4 GB
+index, which needs about 16 GB or more of free memory. If that is more than
+the computer has, split the project into several databases (e.g. by season
+or site group). On Windows, WSL gets only half of the computer's memory by
+default; see [docs/INSTALL_WSL.md](docs/INSTALL_WSL.md#9-your-data-on-wsl)
+for raising it.
 
 ## Open a database
 
@@ -305,7 +366,7 @@ All commands are `.venv/bin/hoplite-studio <command>` (or just
 | `serve --db FOLDER` | start with this database open |
 | `serve --audio-root FOLDER` | the audio now lives in FOLDER (the same as **Audio folder** in the GUI) |
 | `serve --port N` | use exactly port N (an error if it is busy) |
-| `serve --no-browser` | don't open a browser |
+| `serve --no-browser` | don't open a browser (on a remote machine reached through an SSH tunnel) |
 | `update` | get the latest Studio and the matching packages |
 | `migrate FOLDER` | prepare a database for Studio (the same as **Prepare database**) |
 | `export-labels FOLDER [-o FILE]` | write all labels of a database to a CSV file |
@@ -345,8 +406,13 @@ with the CPU (TF32).
 ## Development
 
 ```bash
-.venv/bin/python -m pytest tests     # 187 tests; browser checks: tests/browser/README.md
+.venv/bin/python -m pytest tests     # 188 tests; browser checks: tests/browser/README.md
 ```
+
+Studio loads `ml_dtypes` (TensorFlow's small number types) before `usearch`
+(see `src/hoplite_studio/__init__.py`): usearch's NumKong library registers
+overlapping NumPy types, and the other order crashed Python on an AMD EPYC
+processor. Keep that import first.
 
 To upgrade Hoplite or other packages: change `pyproject.toml`, run `uv lock`,
 run the tests, then commit.
