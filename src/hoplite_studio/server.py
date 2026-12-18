@@ -342,6 +342,24 @@ class ReviewIn(pydantic.BaseModel):
   query_label: str | None = None  # set when saving from an Agile-modelling search
 
 
+def machine_id() -> str:
+  """A short id for this computer and user (not secret; never leaves it).
+
+  The browser keeps Studio's memory (recent databases, the review queue,
+  forms) per web address, and a local Studio and one reached through an SSH
+  tunnel are both http://localhost:8765. The page keeps path-holding memory
+  per machine id instead, so one machine's paths never show on another.
+  """
+  import hashlib  # pylint: disable=g-import-not-at-top
+  import socket  # pylint: disable=g-import-not-at-top
+
+  return hashlib.sha256(f'{socket.gethostname()}|{pathlib.Path.home()}'.encode()).hexdigest()[:12]
+
+
+class PathsIn(pydantic.BaseModel):
+  paths: list[str]
+
+
 def wav_response(request: fastapi.Request | None, data: bytes,
                  headers: dict[str, str] | None = None) -> responses.Response:
   """WAV bytes with HTTP Range support, so browsers can seek in <audio>
@@ -715,6 +733,25 @@ def create_app(db_path: str | None = None,
     if request.url.path == '/' or request.url.path.startswith('/static/'):
       response.headers['Cache-Control'] = 'no-cache'
     return response
+
+  @app.get('/api/machine.js')
+  def machine_js():
+    # Loaded by index.html before app.js, so the id is known synchronously.
+    return responses.Response(f'window.STUDIO_MACHINE = "{machine_id()}";\n',
+                              media_type='text/javascript',
+                              headers={'Cache-Control': 'no-cache'})
+
+  @app.post('/api/fs/existing_databases')
+  def existing_databases(body: PathsIn):
+    """Which of these folders hold a Hoplite database on this computer."""
+    out = []
+    for p in body.paths[:50]:
+      try:
+        if (pathlib.Path(p).expanduser() / 'hoplite.sqlite').is_file():
+          out.append(p)
+      except (OSError, ValueError):
+        pass
+    return {'existing': out}
 
   @app.get('/')
   def index():

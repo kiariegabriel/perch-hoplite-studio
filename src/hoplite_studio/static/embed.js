@@ -94,12 +94,12 @@ function emSaveForm() {
   for (const id of EM_FIELDS) v[id] = $(id).value;
   v.useDt = $('em-use-dt').checked;
   v.model = emModel();
-  localStorage.setItem('hs.embedForm', JSON.stringify(v));
+  localStorage.setItem(mkey('hs.embedForm'), JSON.stringify(v));
 }
 
 function emRestoreForm() {
   let v;
-  try { v = JSON.parse(localStorage.getItem('hs.embedForm') || 'null'); } catch (_) { v = null; }
+  try { v = JSON.parse(localStorage.getItem(mkey('hs.embedForm')) || 'null'); } catch (_) { v = null; }
   if (!v) return;
   for (const id of EM_FIELDS) if (v[id] !== undefined) $(id).value = v[id];
   $('em-use-dt').checked = !!v.useDt;

@@ -568,3 +568,30 @@ class ShutdownTest(unittest.TestCase):
       with TestClient(app) as client:
         self.assertEqual(client.get('/api/status').status_code, 200)
       shutdown.assert_called_once()
+
+
+class MachineMemoryTest(unittest.TestCase):
+  """The page keeps path-holding memory per machine (local vs SSH tunnel)."""
+
+  def setUp(self):
+    self.tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.tmp.cleanup)
+    self.c = TestClient(server.create_app())
+
+  def test_machine_id_script(self):
+    r = self.c.get('/api/machine.js')
+    self.assertEqual(r.status_code, 200)
+    self.assertIn('javascript', r.headers['content-type'])
+    self.assertEqual(r.text, f'window.STUDIO_MACHINE = "{server.machine_id()}";\n')
+    self.assertRegex(server.machine_id(), r'^[0-9a-f]{12}$')   # no host or user name shown
+    self.assertEqual(server.machine_id(), server.machine_id())
+    self.assertIn('/api/machine.js', self.c.get('/').text)    # loaded by the page
+
+  def test_existing_databases_keeps_only_databases_on_this_machine(self):
+    root = pathlib.Path(self.tmp.name)
+    (root / 'db_here').mkdir()
+    (root / 'db_here' / 'hoplite.sqlite').write_bytes(b'')
+    (root / 'not_a_db').mkdir()
+    paths = [str(root / 'db_here'), str(root / 'not_a_db'), '/somewhere/on/another/laptop_db']
+    r = self.c.post('/api/fs/existing_databases', json={'paths': paths})
+    self.assertEqual(r.json(), {'existing': [str(root / 'db_here')]})

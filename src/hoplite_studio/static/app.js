@@ -94,7 +94,36 @@ annotatorInput.addEventListener('input', () => {
 
 // ------------------------------------------------- database toolbar --
 
-const RECENT_KEY = 'hs.recentDbs';
+// Browser storage is per web address, and a local Studio and one reached
+// through an SSH tunnel are both http://localhost:8765. Memory that holds
+// paths or work in progress is therefore kept per machine (id from
+// /api/machine.js); preferences such as your name stay shared.
+const MACHINE = window.STUDIO_MACHINE || 'default';
+function mkey(k) { return `${k}@${MACHINE}`; }
+
+async function migrateMachineStorage() {
+  // Once per machine: keep older shared memory only where its database is here.
+  if (localStorage.getItem(mkey('hs.migrated'))) return;
+  const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return localStorage.getItem(k); } };
+  const recent = Array.isArray(read('hs.recentDbs')) ? read('hs.recentDbs') : [];
+  const lastDb = localStorage.getItem('hs.lastDb');
+  const queue = read('hs.queue'); const agileState = read('hs.agile');
+  const paths = [...new Set([...recent, lastDb, queue && queue.dbPath, agileState && agileState.dbPath].filter(Boolean))];
+  let here = new Set();
+  if (paths.length) {
+    try {
+      here = new Set((await (await api('/api/fs/existing_databases', { method: 'POST', body: { paths } })).json()).existing);
+    } catch (_) { return; }   // try again next time
+  }
+  const kept = recent.filter((p) => here.has(p));
+  if (kept.length) localStorage.setItem(mkey('hs.recentDbs'), JSON.stringify(kept));
+  if (lastDb && here.has(lastDb)) localStorage.setItem(mkey('hs.lastDb'), lastDb);
+  if (queue && here.has(queue.dbPath)) localStorage.setItem(mkey('hs.queue'), JSON.stringify(queue));
+  if (agileState && here.has(agileState.dbPath)) localStorage.setItem(mkey('hs.agile'), JSON.stringify(agileState));
+  localStorage.setItem(mkey('hs.migrated'), '1');
+}
+
+const RECENT_KEY = mkey('hs.recentDbs');
 const recentDbs = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch (_) { return []; } };
 function rememberDb(path) {
   localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recentDbs().filter((p) => p !== path)].slice(0, 6)));
@@ -188,7 +217,7 @@ async function refreshStatus(status) {
     return;
   }
   $('db-path').value = s.db_path;
-  localStorage.setItem('hs.lastDb', s.db_path);
+  localStorage.setItem(mkey('hs.lastDb'), s.db_path);
   if (!s.studio_ready) {
     box.textContent = `Opened ${s.db_path}`;
     $('migrate-box').hidden = false;
@@ -310,10 +339,10 @@ $('resume').addEventListener('click', () => {
 function saveQueue() {
   if (!state.queue) return;
   if (state.queue.kind === 'agile') { agileSave(); return; }
-  localStorage.setItem('hs.queue', JSON.stringify(state.queue));
+  localStorage.setItem(mkey('hs.queue'), JSON.stringify(state.queue));
 }
 function loadQueue() {
-  try { return JSON.parse(localStorage.getItem('hs.queue')); } catch (_) { return null; }
+  try { return JSON.parse(localStorage.getItem(mkey('hs.queue'))); } catch (_) { return null; }
 }
 
 // ============================================================= REVIEW VIEW ==
@@ -1016,9 +1045,10 @@ $('find-similar').addEventListener('click', () => {
 (async () => {
   annotatorInput.classList.toggle('missing', !annotatorInput.value.trim());
   try {
+    await migrateMachineStorage();
     await refreshStatus();
-    if (!state.status.db_path && localStorage.getItem('hs.lastDb')) {
-      $('db-path').value = localStorage.getItem('hs.lastDb');
+    if (!state.status.db_path && localStorage.getItem(mkey('hs.lastDb'))) {
+      $('db-path').value = localStorage.getItem(mkey('hs.lastDb'));
     }
   } catch (e) { showMsg($('db-status'), e.message, 'error'); }
   // First tab: the one used last time; otherwise Agile modelling if a

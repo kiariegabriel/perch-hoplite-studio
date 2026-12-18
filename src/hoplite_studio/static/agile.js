@@ -38,12 +38,54 @@ function agReady() { return !!(state.status && state.status.db_path && state.sta
 // Called by app.js.
 
 function agileOnStatus(s) {
+  // Another database: start the tab afresh. The example clip's window length,
+  // the results and the sound list belong to the previous database's model.
+  const switched = ag.dbPath !== undefined && s.db_path !== ag.dbPath;
+  if (switched) agileReset();
+  const firstStatus = ag.dbPath === undefined;
+  ag.dbPath = s.db_path || null;
   const ready = !!(s.db_path && s.studio_ready);
   $('agile-need-db').hidden = ready;
   for (const id of ['agile-query-card', 'agile-train-card']) $(id).hidden = !ready;
   if (!ready) { $('agile-results-card').hidden = true; return; }
-  if (!ag.results.length) restoreAgile(s.db_path);
+  // Saved results come back after a page reload, not after switching databases.
+  if (firstStatus && !ag.results.length) restoreAgile(s.db_path);
   if (state.tab === 'agile') { loadLabelSummary(); loadClassifiers(); }
+}
+
+function agileReset() {
+  ag.query = null;
+  ag.segmentQuery = null;
+  $('ag-file-name').textContent = 'no file chosen';
+  $('ag-file-name').title = '';
+  $('ag-clip').hidden = true;
+  const clipAudio = $('ag-clip-audio');
+  clipAudio.pause();
+  clipAudio.removeAttribute('src');
+  $('ag-full-spec').removeAttribute('src');
+  clearTimeout(windowTimer);
+  $('ag-clip-spec').removeAttribute('src');
+  const winAudio = $('ag-window-audio');
+  winAudio.pause();
+  winAudio.removeAttribute('src');
+  $('ag-segment-desc').textContent = 'use the 🔍 Find similar button while labelling a segment';
+  const audioRadio = document.querySelector('input[name=ag-src][value=audio]');
+  if (audioRadio) audioRadio.checked = true;
+  syncSource();
+  ag.results = [];
+  ag.desc = '';
+  ag.checked.clear();
+  state.agileQueue = null;
+  if (state.queue && state.queue.kind === 'agile') state.queue = null;
+  $('agile-results-card').hidden = true;
+  $('review-view').hidden = true;
+  gridAudio.pause();
+  renderList();
+  renderGrid();
+  agTargetCombo.set(null);
+  tgt.dist = null; tgt.key = null; tgt.userSet = false;
+  $('ag-hist').replaceChildren();
+  showMsg($('ag-search-msg'), '');
 }
 
 function agileOnTabShown() {
@@ -84,7 +126,7 @@ function refreshLabelSummarySoon() {
 
 function agileSave() {
   if (!state.status) return;
-  localStorage.setItem('hs.agile', JSON.stringify({
+  localStorage.setItem(mkey('hs.agile'), JSON.stringify({
     dbPath: state.status.db_path, target: ag.target, results: ag.results, desc: ag.desc,
     index: state.agileQueue ? state.agileQueue.index : 0,
   }));
@@ -104,7 +146,7 @@ function agileFindSimilar(seg, target) {
 
 function restoreAgile(dbPath) {
   let saved;
-  try { saved = JSON.parse(localStorage.getItem('hs.agile') || 'null'); } catch (_) { saved = null; }
+  try { saved = JSON.parse(localStorage.getItem(mkey('hs.agile')) || 'null'); } catch (_) { saved = null; }
   if (!saved || saved.dbPath !== dbPath || !saved.results || !saved.results.length) return;
   if (saved.target) agTargetCombo.set(saved.target);
   setResults(saved.results, saved.desc, saved.index || 0, false);
@@ -142,9 +184,9 @@ function drawTimeAxis(axisEl, startS, lenS) {
 $('ag-choose-file').addEventListener('click', () => {
   openFolderBrowser(null, 'Choose an example clip', {
     files: true,
-    start: localStorage.getItem('hs.queryDir') || '',
+    start: localStorage.getItem(mkey('hs.queryDir')) || '',
     onPick: async (path, folder) => {
-      localStorage.setItem('hs.queryDir', folder);
+      localStorage.setItem(mkey('hs.queryDir'), folder);
       showMsg($('ag-search-msg'), 'Opening the clip…');
       try {
         useQueryClip(await (await api('/api/agile/query_file', { method: 'POST', body: { path } })).json());
@@ -202,8 +244,9 @@ function setClipStart(s, { fromBox = false } = {}) {
   $('ag-win-range').textContent = `(${s.toFixed(2)}–${(s + w).toFixed(2)} s)`;
   // The window's spectrogram and audio are fetched once the slider settles.
   clearTimeout(windowTimer);
+  const q = ag.query;
   windowTimer = setTimeout(() => {
-    const q = ag.query;
+    if (ag.query !== q) return;   // another clip, or the database was switched
     const max = $('spec-max').value;
     loadSpectrogramInto($('ag-clip-spec'), $('ag-win-ticks'),
       `/api/agile/query_audio/${q.query_id}/spectrogram?start_s=${s}&end_s=${s + w}&width_px=760&height_px=300` +
