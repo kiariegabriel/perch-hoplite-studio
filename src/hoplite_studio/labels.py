@@ -117,6 +117,18 @@ class LabelList:
   def labels(self) -> set[str]:
     return set(self._by_label)
 
+  def browse(self, used: Iterable[str], limit: int = 50) -> tuple[list[tuple[LabelEntry, bool]], int]:
+    """What an empty search box shows: (entry, used) pairs and the list size.
+
+    Sounds already labelled in this database come first (most likely what
+    the annotator wants; e.g. labels from a notebook, which are appended to
+    the end of the list), then the rest in list order.
+    """
+    used = set(used)
+    first = [e for e in self.entries if e.label in used]
+    rest = [e for e in self.entries if e.label not in used]
+    return [(e, True) for e in first][:limit] + [(e, False) for e in rest][:max(0, limit - len(first))], len(self.entries)
+
   def search(self, query: str, limit: int = 10) -> list[LabelEntry]:
     """Type-ahead suggestions, best first.
 

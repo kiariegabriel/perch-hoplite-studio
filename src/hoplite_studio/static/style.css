@@ -135,6 +135,8 @@ button.icon { padding: 4px 8px; }
 .suggestions .sci { font-size: 0.8rem; color: var(--muted); font-style: italic; }
 .suggestions .cat { font-size: 0.72rem; color: var(--muted); }
 .suggestions .none { color: var(--muted); cursor: default; }
+.suggestions li.group { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+                       color: var(--muted); cursor: default; padding: 8px 10px 2px; }
 
 .others-reviews { background: #f3f4f6; border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: 0.9rem; }
 .others-reviews button.link { margin-left: 10px; }

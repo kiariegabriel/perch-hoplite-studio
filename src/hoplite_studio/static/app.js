@@ -585,6 +585,7 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
   let chosen = initial;  // {label, display_name}
   let results = [];
   let resultsFor = null;  // the query text `results` belong to
+  let total = 0;          // list size (empty box: to say how many are not shown)
   let hl = -1;
   let timer = null;
   let pending = null;     // in-flight search promise
@@ -604,17 +605,26 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
   };
   const render = () => {
     list.replaceChildren();
-    if (!results.length) {
+    const browsing = resultsFor === '';   // empty box: used-in-this-database first
+    if (!results.length && !browsing) {
       list.append(el('li', { class: 'none', text: 'Not in the species list. Check the spelling, or add it:' }));
     }
+    let hlNode = null;
     results.forEach((r, i) => {
+      if (browsing && (i === 0 || r.used !== results[i - 1].used)) {
+        list.append(el('li', { class: 'group', text: r.used ? 'Used in this database' : 'Other sounds' }));
+      }
       const li = el('li', { class: i === hl ? 'hl' : '', role: 'option' },
         el('span', { text: r.display_name }),
         r.scientific_name ? el('span', { class: 'sci', text: r.scientific_name }) : null,
         el('span', { class: 'cat', text: r.category }));
       li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(r); });
+      if (i === hl) hlNode = li;
       list.append(li);
     });
+    if (browsing && total > results.length) {
+      list.append(el('li', { class: 'none', text: `Type to search all ${total} sounds…` }));
+    }
     const typed = input.value.trim();
     if (typed && typeof openAddSound === 'function') {
       const add = el('li', { class: 'add-new', text: `＋ Add “${typed}” as a new sound…` });
@@ -622,6 +632,7 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
       list.append(add);
     }
     list.hidden = false;
+    if (hlNode) hlNode.scrollIntoView({ block: 'nearest' });
   };
   // Fetches suggestions for the CURRENT text. Responses for older text are
   // dropped, so a slow reply can never overwrite newer results.
@@ -630,8 +641,11 @@ function makeCombo({ placeholder = '', initial = null, onchange = null } = {}) {
     clearTimeout(timer);
     pending = (async () => {
       try {
-        const r = await (await api(`/api/labels/search?q=${encodeURIComponent(q)}`)).json();
+        // Empty box: show more (up to 50), the database's own sounds first.
+        const res = await api(`/api/labels/search?q=${encodeURIComponent(q)}${q.trim() ? '' : '&limit=50'}`);
+        const r = await res.json();
         if (input.value !== q) return;  // user kept typing; a newer search is coming
+        total = Number(res.headers.get('X-Total')) || r.length;
         results = r;
         resultsFor = q;
         hl = results.length ? 0 : -1;

@@ -210,7 +210,10 @@ already in it. Species are region-specific, so each project adds its own:
   African savanna elephant.
 * **Remove** an entry added by mistake. This is refused while labels use it.
 
-Annotators search by common name, scientific name or other names. The CSV can
+Annotators search by common name, scientific name or other names. Clicking an
+empty search box lists the sounds **used in this database** first (for
+example labels made in a Hoplite notebook, which are added to the list
+automatically), then the others; type to search the whole list. The CSV can
 also be edited in Excel; Studio notices the change.
 
 **⬇ Export labels** downloads every label as a CSV spreadsheet.

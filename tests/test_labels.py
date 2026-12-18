@@ -33,6 +33,17 @@ class LabelListTest(unittest.TestCase):
       self.assertIn(non_event, self.ll)
     self.assertEqual(self.ll.entries[-1].label, L.LabelList.non_events().entries[-1].label)
 
+  def test_browse_puts_used_sounds_first_and_respects_the_limit(self):
+    ll = L.LabelList.default()
+    last = ll.entries[-1].label
+    shown, total = ll.browse([last, 'not_in_list'], limit=4)
+    self.assertEqual(total, len(ll.entries))
+    self.assertEqual([(e.label, used) for e, used in shown][0], (last, True))
+    self.assertEqual([e.label for e, _ in shown[1:]], [e.label for e in ll.entries[:3]])
+    self.assertFalse(any(used for _, used in shown[1:]))
+    shown, _ = ll.browse([], limit=100)
+    self.assertEqual([e.label for e, _ in shown], [e.label for e in ll.entries])
+
   def test_search_by_common_name_first(self):
     self.assertEqual(self.top('gos')[0], 'African Goshawk')
     self.assertEqual(self.top('hadada')[0], 'Hadada Ibis')

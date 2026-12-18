@@ -92,6 +92,23 @@ class ServerTest(unittest.TestCase):
     self.assertIn('No Hoplite database', r.json()['detail'])
     self.assertFalse((empty / 'hoplite.sqlite').exists())  # nothing created
 
+  def test_empty_search_shows_this_databases_sounds_first(self):
+    self.open_and_migrate()
+    r = self.client.get('/api/labels/search?q=&limit=50')
+    entries = r.json()
+    # The notebook label is appended at the END of the list, but shown first.
+    self.assertEqual(entries[0]['label'], 'ant_stridulation_type_1')
+    self.assertTrue(entries[0]['used'])
+    self.assertFalse(any(e['used'] for e in entries[1:]))
+    self.assertEqual(int(r.headers['X-Total']), len(entries))   # 27 defaults + 1, all shown
+    self.assertEqual(len(entries), 28)
+    few = self.client.get('/api/labels/search?q=&limit=5')
+    self.assertEqual(len(few.json()), 5)
+    self.assertEqual(int(few.headers['X-Total']), 28)             # "type to search all 28"
+    typed = self.client.get('/api/labels/search?q=stridulation').json()
+    self.assertEqual(typed[0]['label'], 'ant_stridulation_type_1')
+    self.assertNotIn('used', typed[0])                             # typing works as before
+
   def test_labelling_blocked_until_migrated(self):
     self.client.post('/api/open', json={'path': str(self.db_dir)})
     r = self.client.get('/api/labels/search?q=wind')

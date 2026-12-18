@@ -498,9 +498,16 @@ def create_app(db_path: str | None = None,
                                        'X-Rows': str(len(rows))})
 
   @app.get('/api/labels/search')
-  def search_labels(q: str = '', limit: int = 12):
+  def search_labels(response: fastapi.Response, q: str = '', limit: int = 12):
     studio.require_db()
-    return [e.to_json() for e in studio.labels.search(q, limit=min(limit, 50))]
+    if q.strip():
+      return [e.to_json() for e in studio.labels.search(q, limit=min(limit, 50))]
+    # Empty box: sounds used in this database first, then the rest.
+    with studio.lock:
+      used = studio.db.get_all_labels()
+    shown, total = studio.labels.browse(used, limit=min(limit, 50))
+    response.headers['X-Total'] = str(total)
+    return [{**e.to_json(), 'used': is_used} for e, is_used in shown]
 
   @app.get('/api/labels/guidelines')
   def label_guidelines():
