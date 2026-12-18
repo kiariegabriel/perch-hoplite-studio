@@ -173,8 +173,8 @@ automatically.
 keep it in Ubuntu's own folders (e.g. `~/dbs/`) even if the audio stays on
 `/mnt/c/...`.
 
-**Memory for large databases.** Opening or adding to a database loads its
-search index into memory. Its size is windows × numbers per window × 2 bytes:
+**Memory for large databases.** The search index (`usearch.index`) holds
+windows × numbers per window × 2 bytes:
 
 | Model | Per 1,000 hours of audio |
 |---|---|
@@ -182,13 +182,20 @@ search index into memory. Its size is windows × numbers per window × 2 bytes:
 | BirdNET 3.0 (3 s windows, 1,280 numbers) | ≈ 3.1 GB |
 | BirdNET 2.4 (3 s windows, 1,024 numbers) | ≈ 2.5 GB |
 
-The same amount is needed on disk (`usearch.index`). Allow a few GB on top for
-Studio and the model. For example, 4,100 hours with BirdNET 3.0 is a 13.4 GB
-index, which needs about 16 GB or more of free memory. If that is more than
-the computer has, split the project into several databases (e.g. by season
-or site group). On Windows, WSL gets only half of the computer's memory by
-default; see [docs/INSTALL_WSL.md](docs/INSTALL_WSL.md#9-your-data-on-wsl)
-for raising it.
+* **Searching, labelling, training and running classifiers** read the index
+  from disk as needed (Hoplite opens it memory-mapped). Studio itself then
+  needs little memory; the operating system keeps the parts in use cached
+  and gives that memory back when it is short. Measured on a 3.25 GB index:
+  opening took 0.1 s and 0.08 GB, a search 0.01 s, and a scan of every
+  window (as for classifier reviews) 7 s and 0.14 GB.
+* **Embedding** (making a database, adding audio, or continuing a stopped
+  run) keeps the whole index in Studio's own memory, growing to its full
+  size: allow that plus a few GB. For example, 4,100 hours with BirdNET 3.0
+  is a 13.4 GB index, so embedding into it needs about 16 GB or more. If the
+  computer has less, split the project into several databases (e.g. by
+  season or site group). On Windows, WSL gets only half of the computer's
+  memory by default; see [docs/INSTALL_WSL.md](docs/INSTALL_WSL.md#9-your-data-on-wsl)
+  for raising it.
 
 ## Open a database
 
