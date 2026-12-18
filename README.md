@@ -345,7 +345,7 @@ with the CPU (TF32).
 ## Development
 
 ```bash
-.venv/bin/python -m pytest tests     # 181 tests; browser checks: tests/browser/README.md
+.venv/bin/python -m pytest tests     # 187 tests; browser checks: tests/browser/README.md
 ```
 
 To upgrade Hoplite or other packages: change `pyproject.toml`, run `uv lock`,

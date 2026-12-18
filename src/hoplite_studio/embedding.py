@@ -700,17 +700,34 @@ def _marker_pid(m: pathlib.Path) -> int | None:
 
 def chunks_already_embedded(db: Any, dataset_name: str,
                             shard_len_s: float) -> set[tuple[str, int]]:
-  """(file_id, chunk index) pairs that already have windows in this dataset."""
-  out = set()
-  deps = [d.id for d in db.get_all_deployments() if d.project == dataset_name]
-  if not deps:
-    return out
-  recs = {r.id: r.filename for r in db.get_all_recordings(
-      filter=config_dict.create(isin={'deployment_id': deps}))}
-  if not recs:
-    return out
-  for w in db.get_all_windows(recordings_filter=config_dict.create(isin={'id': list(recs)})):
-    out.add((recs[w.recording_id], int(w.offsets[0] // shard_len_s)))
+  """(file_id, chunk index) pairs that already have windows in this dataset.
+
+  One query reads each window's recording name and the first 8 bytes of its
+  offsets (the start time, a little-endian float64, as Hoplite stores it) and
+  streams the rows, keeping only the distinct pairs. The previous version
+  built a full Hoplite Window object for every window: for 4.9 million
+  windows that took gigabytes on top of the loaded search index, and Linux
+  killed Studio at the end of a 4,100-hour BirdNET 3.0 run (it also runs
+  when a run starts, to skip finished chunks).
+  """
+  import struct  # pylint: disable=g-import-not-at-top
+
+  start_of = struct.Struct('<d').unpack_from
+  out: set[tuple[str, int]] = set()
+  # substr() returns plain bytes: Hoplite's connection would otherwise turn
+  # every offsets value into a Python list (PARSE_DECLTYPES).
+  cur = db.db.cursor()
+  try:
+    rows = cur.execute(
+        'SELECT r.filename, substr(w.offsets, 1, 8) FROM windows AS w '
+        'JOIN recordings AS r ON r.id = w.recording_id '
+        'JOIN deployments AS d ON d.id = r.deployment_id '
+        'WHERE d.project = ?', (dataset_name,))
+    for filename, start in rows:
+      if start is not None and len(start) == 8:
+        out.add((filename, int(start_of(start)[0] // shard_len_s)))
+  finally:
+    cur.close()
   return out
 
 

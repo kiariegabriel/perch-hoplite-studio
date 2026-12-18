@@ -418,3 +418,47 @@ class FastDuplicateCheckTest(unittest.TestCase):
     with self.assertRaisesRegex(RuntimeError, 'Duplicates found'):
       embedding._NoSplitDB(db).insert_windows_batch([w, dict(w)], np.ones((2, self.D), np.float32),
                                                     handle_duplicates='skip')
+
+
+def _old_chunks_already_embedded(db, dataset_name, shard_len_s):
+  """The previous implementation (one Window object per window), as the reference."""
+  from ml_collections import config_dict
+  out = set()
+  deps = [d.id for d in db.get_all_deployments() if d.project == dataset_name]
+  if not deps:
+    return out
+  recs = {r.id: r.filename for r in db.get_all_recordings(
+      filter=config_dict.create(isin={'deployment_id': deps}))}
+  if not recs:
+    return out
+  for w in db.get_all_windows(recordings_filter=config_dict.create(isin={'id': list(recs)})):
+    out.add((recs[w.recording_id], int(w.offsets[0] // shard_len_s)))
+  return out
+
+
+class ChunksAlreadyEmbeddedTest(unittest.TestCase):
+  """The streaming SQL version gives exactly what the Window-object version gave."""
+
+  def test_same_as_before(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      db = sqlite_usearch_impl.SQLiteUSearchDB.create(
+          tmp, usearch_cfg=sqlite_usearch_impl.get_default_usearch_config(4))
+      rng = np.random.default_rng(2)
+      for project, sites in (('soil', ('a', 'b')), ('river', ('a', 'c'))):
+        for site in sites:
+          dep = db.insert_deployment(name=site, project=project)
+          for k in range(3):
+            rec = db.insert_recording(filename=f'{site}/r{k}.wav', deployment_id=dep)
+            win = (1.0, 3.0, 5.0)[k]
+            starts = np.arange(0, 137.5, win)            # 137.5 s: a partial last chunk
+            db.insert_windows_batch(
+                [{'recording_id': rec, 'offsets': [float(s), float(s) + win]} for s in starts],
+                rng.normal(size=(len(starts), 4)).astype(np.float32), handle_duplicates='allow')
+      db.insert_deployment(name='empty', project='nothing_embedded')
+      db.commit()
+      for dataset in ('soil', 'river', 'nothing_embedded', 'no_such_dataset'):
+        for shard in (60.0, 30.0, 7.5):
+          with self.subTest(dataset=dataset, shard=shard):
+            self.assertEqual(embedding.chunks_already_embedded(db, dataset, shard),
+                             _old_chunks_already_embedded(db, dataset, shard))
+      self.assertEqual(len(embedding.chunks_already_embedded(db, 'soil', 60.0)), 6 * 3)
