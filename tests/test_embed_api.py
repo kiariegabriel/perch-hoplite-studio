@@ -195,6 +195,33 @@ class EmbedApiTest(unittest.TestCase):
     self.assertIn('Do not open it in a notebook', seen[0])
     self.assertFalse((db / embedding.IN_USE_MARKER).exists())
 
+  def test_folder_entries_without_data_do_not_trigger_warnings(self):
+    # A run started under a mistyped name and stopped at once leaves only an
+    # audio-folder entry (as on a real WSL database): no warning about it.
+    import json, sqlite3
+    db = self.root / 'db'
+    self.wait(self.start(db).json()['id'])
+    con = sqlite3.connect(db / 'hoplite.sqlite')
+    row = con.execute("SELECT value FROM hoplite_metadata WHERE key='audio_sources'").fetchone()
+    sources = json.loads(row[0])
+    ghost = dict(sources['audio_globs'][0], dataset_name='soil_db')
+    sources['audio_globs'].append(ghost)
+    con.execute("UPDATE hoplite_metadata SET value=? WHERE key='audio_sources'", (json.dumps(sources),))
+    con.commit(); con.close()
+    same = self.c.post('/api/embed/check', json={'db_path': str(db), 'model_key': 'placeholder',
+                                                 'dataset_name': 'soil', 'base_path': str(self.audio)}).json()
+    self.assertNotIn('warn', same)                                # the real name: no false warning
+    self.assertIn('already has "soil"', same['message'])
+    other = self.root / 'other'
+    other.mkdir()
+    ghost_name = self.c.post('/api/embed/check', json={'db_path': str(db), 'model_key': 'placeholder',
+                                                       'dataset_name': 'soil_db', 'base_path': str(other)}).json()
+    self.assertNotIn('warn', ghost_name)                          # nothing was embedded as soil_db
+    real_warn = self.c.post('/api/embed/check', json={'db_path': str(db), 'model_key': 'placeholder',
+                                                      'dataset_name': 'soil2', 'base_path': str(self.audio)}).json()
+    self.assertTrue(real_warn['warn'])                            # real overlaps are still caught
+    self.assertIn('"soil"', real_warn['message'])
+
   def test_only_one_job_and_no_opening_while_embedding(self):
     db = self.root / 'busy_db'
     gate = {'go': False}

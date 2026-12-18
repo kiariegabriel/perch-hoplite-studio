@@ -271,6 +271,10 @@ def check_output(db_path: str, model_key: str, dataset_name: str,
         f'({existing["model_key"]}, {existing["embedding_dim"]} numbers per segment). '
         'Embeddings from different models cannot be mixed: choose that model, '
         'or a new folder.')
+  # Only datasets with something in the database count. Hoplite records a
+  # dataset's folder as soon as a run starts, so a run stopped at once (or a
+  # mistyped name) leaves a folder entry with no recordings behind it.
+  sources = [g for g in sources if g.get('dataset_name') in projects]
   old_base = next((g.get('base_path') for g in sources if g.get('dataset_name') == dataset_name), None)
   if (base_path and old_base
       and pathlib.Path(base_path).expanduser().resolve() != pathlib.Path(old_base).expanduser().resolve()):
