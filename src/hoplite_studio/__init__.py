@@ -17,4 +17,14 @@ _os.environ.setdefault('TF_FORCE_GPU_ALLOW_GROWTH', 'true')
 # the user wins.
 _os.environ.setdefault('NVIDIA_TF32_OVERRIDE', '0')
 
+# Load ml_dtypes (TensorFlow's small number types) BEFORE usearch. usearch
+# loads NumKong, and both register overlapping NumPy number types (bfloat16,
+# float8, ...). On an AMD EPYC 7V12 (Azure T4 VM), importing ml_dtypes after
+# NumKong crashed Python (segmentation fault in ml_dtypes' float4 setup);
+# the other order works, including the search index. Harmless elsewhere.
+try:
+  import ml_dtypes as _ml_dtypes  # noqa: F401  pylint: disable=unused-import
+except ImportError:   # only installed with TensorFlow
+  pass
+
 __version__ = '0.1.0'

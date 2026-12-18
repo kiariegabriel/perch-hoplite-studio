@@ -141,3 +141,20 @@ class CtrlCTest(unittest.TestCase):
          mock.patch('builtins.print') as p:
       self.assertEqual(cli._serve(mock.Mock()), 1)
     self.assertIn('was not started', p.call_args[0][0])
+
+
+class ImportOrderTest(unittest.TestCase):
+  """ml_dtypes must be loaded before usearch's NumKong (crash on AMD EPYC otherwise)."""
+
+  def test_ml_dtypes_loads_before_numkong(self):
+    import subprocess, sys
+    for entry in ('import hoplite_studio.cli', 'import hoplite_studio.server',
+                  'import hoplite_studio.embedding'):
+      out = subprocess.run(
+          [sys.executable, '-X', 'importtime', '-c', entry],
+          capture_output=True, text=True, check=True).stderr
+      order = [line.rsplit('|', 1)[1].strip() for line in out.splitlines() if '|' in line]
+      with self.subTest(entry=entry):
+        if 'numkong' in order:
+          self.assertIn('ml_dtypes', order)
+          self.assertLess(order.index('ml_dtypes'), order.index('numkong'))
