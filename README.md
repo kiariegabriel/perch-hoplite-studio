@@ -68,6 +68,9 @@ you make one, or you open an existing one (see [Open a database](#open-a-databas
   moment you make them.
 * **To update:** stop Studio, run `.venv/bin/hoplite-studio update`, and start
   it again. Then reload the browser page with Ctrl+Shift+R.
+* **Shortcuts:** `bash scripts/add_shortcuts.sh` (add `--no-browser` on a
+  server) adds `perch_studio` (start) and `perch_studio_update` (update) to
+  your shell.
 
 ## Step 1: Embed audio (make a database)
 

@@ -87,20 +87,25 @@ embedding is stopped and saved first (start it again later to continue).
 **Next:** the [user guide](../README.md#step-1-embed-audio-make-a-database)
 walks through the tabs, starting with making a database from your recordings.
 
-Shortcut (once):
+Shortcuts (once): `perch_studio` starts Studio and `perch_studio_update`
+updates it.
 
 ```bash
-echo "alias studio='~/repos/perch-hoplite-studio/.venv/bin/hoplite-studio serve'" >> ~/.bashrc
-echo "alias studio-update='~/repos/perch-hoplite-studio/.venv/bin/hoplite-studio update'" >> ~/.bashrc
+bash ~/repos/perch-hoplite-studio/scripts/add_shortcuts.sh
 source ~/.bashrc
 ```
+
+On a server or VM that you reach through an SSH tunnel, add `--no-browser`
+(`bash …/add_shortcuts.sh --no-browser`), so Studio does not try to open a
+browser on the server. The script can be run again; it replaces its earlier
+lines in `~/.bashrc` (a backup is kept as `~/.bashrc.bak-perch-studio`).
 
 ## 8. Updating
 
 First stop Studio (Ctrl+C in its window), then:
 
 ```bash
-studio-update     # = hoplite-studio update
+perch_studio_update     # = hoplite-studio update
 ```
 
 It downloads the latest version and makes the installed packages match
